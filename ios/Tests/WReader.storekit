@@ -1,0 +1,31 @@
+{
+  "identifier": "33B75C86-0A03-4239-BF02-C6AA210F06CC",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "2.99",
+      "familyShareable": false,
+      "internalID": "372AB20D-D95C-4B2F-A629-E7F8DDC970A0",
+      "localizations": [
+        {
+          "description": "Remove banner ads from W Reader.",
+          "displayName": "Ad-free Lifetime",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "wreader_adfree_lifetime",
+      "referenceName": "Ad-free Lifetime",
+      "type": "NonConsumable"
+    }
+  ],
+  "settings": {
+    "_locale": "en_US",
+    "_storefront": "USA",
+    "_failTransactionsEnabled": false
+  },
+  "subscriptionGroups": [],
+  "version": {
+    "major": 3,
+    "minor": 0
+  }
+}

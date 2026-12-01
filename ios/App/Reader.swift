@@ -72,6 +72,8 @@ struct Reader: View {
                     }.onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: pdf)) { _ in
                         if let current = pdf.currentPage, let doc = pdf.document { page = doc.index(for: current) }
                     }.onDisappear { if remember && !locked && total > 0 { library.edit(entry.id) { $0.page = page } } }
+                } else if ["docx","xlsx"].contains(entry.ext) {
+                    OfficeReader(url: library.url(entry), excel: entry.ext == "xlsx")
                 } else { Preview(url: library.url(entry)) }
             }
             .navigationTitle(entry.name).navigationBarTitleDisplayMode(.inline)

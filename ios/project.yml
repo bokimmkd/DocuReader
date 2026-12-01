@@ -10,7 +10,11 @@ targets:
   WReader:
     type: application
     platform: iOS
-    sources: [App]
+    sources:
+      - App
+      - path: Resources/Office
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.blw.wreader.ios
@@ -23,7 +27,11 @@ targets:
   WReaderTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests]
+    sources:
+      - path: Tests
+        excludes: ["*.storekit"]
+      - path: Tests/WReader.storekit
+        buildPhase: resources
     dependencies:
       - target: WReader
     settings:
