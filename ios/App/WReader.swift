@@ -59,7 +59,10 @@ struct Dashboard: View {
                         ForEach(["All","Favorites","PDF","DOCX","XLSX","TXT","CSV","PPTX","EPUB","RTF","ODT","Images"],id:\.self) { Text($0) }
                     }
                     if shown.isEmpty { Text("No documents").foregroundStyle(.secondary) }
-                    ForEach(shown) { row($0) }
+                    ForEach(Array(shown.enumerated()),id:\.element.id) { idx,entry in
+                        row(entry)
+                        if !store.active && idx >= 4 && (idx-4)%10 == 0 { ReaderAdSlot(inline:true) }
+                    }
                 }.searchable(text:$search).navigationTitle("Library").toolbar { Button("Add") { pick(save: true) } }
             }.tabItem { Label("Library",systemImage:"books.vertical") }.tag(1)
             NavigationStack { PDFToolsView().navigationTitle("Tools") }.tabItem { Label("Tools",systemImage:"wrench.and.screwdriver") }.tag(2)
@@ -76,6 +79,7 @@ struct Dashboard: View {
                             Button("Buy · " + product.displayPrice) { Task { await store.buy() } }.disabled(store.busy)
                         } else { Button("Retry price") { Task { await store.loadProduct() } } }
                         Button("Restore Purchase") { Task { await store.restore() } }.disabled(store.busy)
+                        Button("Ad privacy options") { Task { do { try await ReaderAds.shared.privacy() } catch { cabinet.error = error.localizedDescription } } }
                         if let message = store.message { Text(message).font(.footnote) }
                     }
                     Section("Data") { Stepper("Keep Recent files · \(days) days",value:$days,in:1...30)
@@ -83,8 +87,9 @@ struct Dashboard: View {
                 }.navigationTitle("Settings")
             }.tabItem { Label("Settings",systemImage:"gearshape") }.tag(3)
         }
+        .safeAreaInset(edge:.bottom,spacing:0) { if !store.active && !(tab == 1 && shown.count >= 5) { ReaderAdSlot() } }
         .preferredColorScheme(appearance == "Light" ? .light : appearance == "Dark" ? .dark : nil)
-        .task { cabinet.cleanRecent(days:days); await store.start() }
+        .task { cabinet.cleanRecent(days:days); await store.start(); if !store.active { ReaderAds.shared.prepare() } }
         .onChange(of: days) { cabinet.cleanRecent(days:$0) }
         .onChange(of: phase) { if $0 == .active { cabinet.cleanRecent(days:days) } }
         .fileImporter(isPresented:$picking,allowedContentTypes:Cabinet.types) { result in

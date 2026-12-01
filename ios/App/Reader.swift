@@ -35,6 +35,9 @@ struct Reader: View {
     @State private var password = ""
     @State private var locked = false
     @State private var problem: String?
+    @State private var book = false
+    @State private var pdfBook = false
+    @State private var pdfMarks: [Int] = []
     @State private var markRequest: MarkRequest?
     @State private var query = ""
     @State private var finding = false
@@ -60,6 +63,15 @@ struct Reader: View {
                         HStack {
                             Button { pdf.goToPreviousPage(nil) } label: { Image(systemName: "chevron.left") }.disabled(page == 0)
                             Text("\(total == 0 ? 0 : page + 1) / \(total)").monospacedDigit()
+                            if pdfBook {
+                                Menu("Bookmarks") {
+                                    Button(pdfMarks.contains(page) ? "Remove bookmark" : "Add bookmark") {
+                                        if pdfMarks.contains(page) { pdfMarks.removeAll { $0 == page } } else { pdfMarks.append(page); pdfMarks.sort() }
+                                        UserDefaults.standard.set(pdfMarks,forKey:"pdf.book."+entry.id.uuidString)
+                                    }
+                                    ForEach(pdfMarks,id:\.self) { index in Button("Page \(index+1)") { if let p=pdf.document?.page(at:index){ pdf.go(to:p) } } }
+                                }
+                            }
                             Button { pdf.goToNextPage(nil) } label: { Image(systemName: "chevron.right") }.disabled(page + 1 >= total)
                         }.padding(6)
                     }.onAppear {
@@ -74,7 +86,7 @@ struct Reader: View {
                         if let current = pdf.currentPage, let doc = pdf.document { page = doc.index(for: current) }
                     }.onDisappear { if remember && !locked && total > 0 { library.edit(entry.id) { $0.page = page } } }
                 } else if ["docx","xlsx","txt","csv","epub","odt","pptx"].contains(entry.ext) {
-                    OfficeReader(url: library.url(entry), format: ["xlsx":"excel","docx":"word"][entry.ext] ?? entry.ext)
+                    OfficeReader(displayName:entry.name,url: library.url(entry), format: ["xlsx":"excel","docx":"word"][entry.ext] ?? entry.ext)
                 } else { Preview(url: library.url(entry)) }
             }
             .navigationTitle(entry.name).navigationBarTitleDisplayMode(.inline)
@@ -82,6 +94,13 @@ struct Reader: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
+                        if ["txt","epub"].contains(entry.ext) { Button("Book mode") { book = true } }
+                        if entry.ext == "pdf", !locked {
+                            Button(pdfBook ? "Document view" : "Book mode") {
+                                pdfBook.toggle()
+                                pdfMarks=UserDefaults.standard.array(forKey:"pdf.book."+entry.id.uuidString) as? [Int] ?? []
+                            }
+                        }
                         Button("Share file") {
                             do {
                                 let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -109,6 +128,7 @@ struct Reader: View {
                 }
             }
         }
+        .fullScreenCover(isPresented:$book) { BookReader(entry:entry,url:library.url(entry)) }
         .fullScreenCover(item:$markRequest) { MarkPDF(request:$0) }
         .sheet(isPresented: Binding(get: { share != nil }, set: { if !$0 { share = nil } })) {
             if let share { ShareFile(url: share) }

@@ -135,3 +135,26 @@ async function openStructured(type, encoded) {
         document.querySelector('#loading').remove();
     } catch(e) { root.replaceChildren(); document.querySelector('#loading').textContent='Cannot open document. '+e.message; }
 })();
+window.WBook = (() => {
+    let paged = true;
+    function span() { return Math.max(0,paged ? root.scrollWidth-root.clientWidth : root.scrollHeight-root.clientHeight); }
+    function progress() { const d=span(); return d ? Math.min(1,Math.max(0,(paged ? root.scrollLeft : root.scrollTop)/d)) : 0; }
+    function go(fraction) {
+        const offset=Math.max(0,Math.min(1,fraction))*span();
+        if (paged) root.scrollLeft=Math.min(span(),Math.round(offset/root.clientWidth)*root.clientWidth);
+        else root.scrollTop=offset;
+    }
+    function turn(n) { root.scrollBy({left:paged ? n*root.clientWidth : 0,top:paged ? 0 : n*root.clientHeight,behavior:'smooth'}); }
+    function configure(o) {
+        paged=!o.scroll;
+        const fg={Dark:'#eee',Sepia:'#413429',Light:'#182132'}, bg={Dark:'#171717',Sepia:'#f5ebd5',Light:'#fff'};
+        document.body.style.cssText='margin:0;overflow:hidden';
+        document.body.style.background=bg[o.theme]||'';
+        document.body.style.color=fg[o.theme]||'';
+        const m={Narrow:12,Normal:22,Wide:36}[o.margins];
+        root.style.cssText='box-sizing:border-box;height:100dvh;width:100%;overflow:auto;padding:12px '+m+'px;font-family:Georgia,serif;font-size:'+o.font+'px;line-height:'+({Compact:1.2,Comfortable:1.48,Wide:1.8}[o.spacing])+';';
+        if(paged){root.style.columnWidth=(root.clientWidth-2*m)+'px';root.style.columnGap=(2*m)+'px';root.style.columnFill='auto';root.style.overflowY='hidden';}
+        for(const p of root.querySelectorAll('p')) p.style.lineHeight='inherit';
+    }
+    return {progress,go,turn,configure};
+})();

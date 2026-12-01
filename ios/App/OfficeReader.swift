@@ -2,6 +2,14 @@ import SwiftUI
 import WebKit
 
 struct OfficeReader: View {
+    @EnvironmentObject var cabinet: Cabinet
+    @State private var exportOptions=false
+    @State private var destination=false
+    @State private var output: PDFOutput?
+    @State private var exportName=""
+    @State private var landscape=false
+    @State private var exported: Entry?
+    let displayName:String
     let url: URL
     let format: String
     var excel: Bool { format == "excel" }
@@ -35,15 +43,40 @@ struct OfficeReader: View {
                         control.present(animated:true)
                     }
                 } label: { Image(systemName:"printer") }
+                Button { landscape = excel || ["csv","pptx"].contains(format); exportName=(displayName as NSString).deletingPathExtension;exportOptions=true } label:{Image(systemName:"doc.badge.arrow.up")}
             }.padding(.horizontal)
             OfficeSurface(url:url,format:format,created:{ web = $0 })
-        }.alert("W Reader",isPresented:Binding(get:{problem != nil},set:{ if !$0 { problem = nil } })) {
+        }.sheet(isPresented:$exportOptions){
+            NavigationStack { Form {
+                TextField("File name",text:$exportName)
+                Picker("Orientation",selection:$landscape){ Text("Portrait").tag(false);Text("Landscape").tag(true) }
+                Button("Save PDF") {
+                    Task { @MainActor in
+                        do {
+                            guard let web else {throw CocoaError(.fileReadUnknown)}
+                            let issue=try await web.evaluateJavaScript(office ? "prepareOfficePrint(" + (landscape ? "true" : "false") + ")" : "document.querySelector('#loading') ? 'Document is not ready.' : null")
+                            if let message=issue as? String { problem=message; exportOptions=false; return }
+                            let bytes=try PaperRenderer(landscape:landscape).render(web.viewPrintFormatter())
+                            output=PDFOutput(bytes); exportOptions=false
+                        } catch { problem=error.localizedDescription; exportOptions=false }
+                    }
+                }.disabled(exportName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+            }.navigationTitle("Convert to PDF").toolbar {Button("Cancel"){exportOptions=false}} }
+        }.onChange(of:exportOptions){ showing in if !showing && output != nil { destination=true } }
+        .fileExporter(isPresented:$destination,document:output,contentType:.pdf,defaultFilename:exportName){ result in
+            defer { output=nil }
+            switch result {
+            case .success(let url): do { exported=try cabinet.receive(url,save:true) } catch { problem=error.localizedDescription }
+            case .failure(let e): if (e as NSError).code != NSUserCancelledError {problem=e.localizedDescription}
+            }
+        }.fullScreenCover(item:$exported){Reader(entry:$0)}
+        .alert("W Reader",isPresented:Binding(get:{problem != nil},set:{ if !$0 { problem = nil } })) {
             Button("OK") {}
         } message:{ Text(problem ?? "") }
     }
 }
 
-private struct OfficeSurface: UIViewRepresentable {
+struct OfficeSurface: UIViewRepresentable {
     let url: URL
     let format: String
     var excel: Bool { format == "excel" }
