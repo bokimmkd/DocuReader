@@ -35,6 +35,7 @@ struct Reader: View {
     @State private var password = ""
     @State private var locked = false
     @State private var problem: String?
+    @State private var markRequest: MarkRequest?
     @State private var query = ""
     @State private var finding = false
     @State private var share: URL?
@@ -72,8 +73,8 @@ struct Reader: View {
                     }.onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: pdf)) { _ in
                         if let current = pdf.currentPage, let doc = pdf.document { page = doc.index(for: current) }
                     }.onDisappear { if remember && !locked && total > 0 { library.edit(entry.id) { $0.page = page } } }
-                } else if ["docx","xlsx"].contains(entry.ext) {
-                    OfficeReader(url: library.url(entry), excel: entry.ext == "xlsx")
+                } else if ["docx","xlsx","txt","csv","epub","odt","pptx"].contains(entry.ext) {
+                    OfficeReader(url: library.url(entry), format: ["xlsx":"excel","docx":"word"][entry.ext] ?? entry.ext)
                 } else { Preview(url: library.url(entry)) }
             }
             .navigationTitle(entry.name).navigationBarTitleDisplayMode(.inline)
@@ -92,6 +93,8 @@ struct Reader: View {
                         }
                         Button("Save to Library") { library.edit(entry.id) { $0.saved = true } }
                         if entry.ext == "pdf", !locked {
+                            Button("Sign PDF") { markRequest = MarkRequest(entry:entry,mode:.sign,page:page) }
+                            Button("Stamp PDF") { markRequest = MarkRequest(entry:entry,mode:.stamp,page:page) }
                             Button("Find") { finding.toggle() }
                             Button("Single page / Continuous scroll") {
                                 pdf.displayMode = pdf.displayMode == .singlePage ? .singlePageContinuous : .singlePage
@@ -106,6 +109,7 @@ struct Reader: View {
                 }
             }
         }
+        .fullScreenCover(item:$markRequest) { MarkPDF(request:$0) }
         .sheet(isPresented: Binding(get: { share != nil }, set: { if !$0 { share = nil } })) {
             if let share { ShareFile(url: share) }
         }

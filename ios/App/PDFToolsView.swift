@@ -9,6 +9,8 @@ struct PDFToolsView: View {
     @State private var selected = Set<UUID>()
     @State private var picking = false
     @State private var append = false
+    @State private var pickMode: MarkMode?
+    @State private var markRequest: MarkRequest?
     @State private var name = ""
     @State private var saved: Entry?
     @State private var confirm = false
@@ -16,9 +18,11 @@ struct PDFToolsView: View {
     var body: some View {
         List {
             Section("PDF Tools") {
-                Button("Organize pages") { append = false; picking = true }
+                Button("Sign PDF") { pickMode = .sign; picking = true }
+                Button("Stamp PDF") { pickMode = .stamp; picking = true }
+                Button("Organize pages") { pickMode = nil; append = false; picking = true }
                 if !items.isEmpty {
-                    Button("Add pages from another PDF") { append = true; picking = true }
+                    Button("Add pages from another PDF") { pickMode = nil; append = true; picking = true }
                     Button(selected.count == items.count ? "Clear selection" : "Select all") {
                         selected = selected.count == items.count ? [] : Set(items.map(\.id))
                     }
@@ -58,6 +62,10 @@ struct PDFToolsView: View {
         }.fileImporter(isPresented:$picking,allowedContentTypes:[.pdf]) { result in
             do {
                 let u = try result.get()
+                if let mode = pickMode {
+                    pickMode = nil
+                    markRequest = MarkRequest(entry:try cabinet.receive(u,save:false),mode:mode,page:0); return
+                }
                 let scope = u.startAccessingSecurityScopedResource()
                 defer { if scope { u.stopAccessingSecurityScopedResource() } }
                 guard let doc = PDFDocument(data:try Data(contentsOf:u)), !doc.isLocked, doc.pageCount > 0 else {
@@ -68,7 +76,7 @@ struct PDFToolsView: View {
             } catch { if (error as NSError).code != NSUserCancelledError { cabinet.error = error.localizedDescription } }
         }.confirmationDialog("Save a new PDF? Forms, annotations and digital signatures may change.",isPresented:$confirm) {
             Button("Save to Library") { save() }
-        }.fullScreenCover(item:$saved) { Reader(entry:$0) }
+        }.fullScreenCover(item:$markRequest) { MarkPDF(request:$0) }.fullScreenCover(item:$saved) { Reader(entry:$0) }
     }
     func move(back:Bool) {
         guard let i = items.firstIndex(where:{ selected.contains($0.id) }) else { return }

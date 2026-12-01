@@ -1,0 +1,179 @@
+import SwiftUI
+import PDFKit
+import PhotosUI
+import ImageIO
+
+enum MarkMode: String, Identifiable { case sign = "Sign PDF", stamp = "Stamp PDF"; var id: String { rawValue } }
+struct MarkRequest: Identifiable { let id = UUID(); let entry: Entry; let mode: MarkMode; let page: Int }
+
+struct MarkPDF: View {
+    let request: MarkRequest
+    @EnvironmentObject var cabinet: Cabinet
+    @Environment(\.dismiss) var dismiss
+    @State private var doc: PDFDocument?
+    @State private var page = 0
+    @State private var paths: [[CGPoint]] = []
+    @State private var ink = "Black"
+    @State private var mark: UIImage?
+    @State private var location = CGPoint(x:0.5,y:0.5)
+    @State private var width = 0.34
+    @State private var imagePicker = false
+    @State private var reuse = false
+    @State private var stamp = "CONFIDENTIAL"
+    @State private var addDate = false
+    @State private var allPages = false
+    @State private var tint = "Red"
+    @State private var place = "Center"
+    @State private var result: Entry?
+    @State private var error: String?
+    private let colors: [String: UIColor] = ["Black":.black,"Red":.systemRed,"Blue":.systemBlue,"Teal":.systemTeal,"Green":.systemGreen,"Purple":.systemPurple,"Orange":.systemOrange,"Charcoal":.darkGray]
+    private var signatureURL: URL { URL.applicationSupportDirectory.appending(path:"WReader/private-signature.png") }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing:14) {
+                    if request.mode == .sign && mark == nil {
+                        Picker("Ink",selection:$ink) { ForEach(["Black","Blue","Red"],id:\.self) { Text($0) } }.pickerStyle(.segmented)
+                        Canvas { ctx,s in
+                            let p = makePath(s)
+                            ctx.stroke(p,with:.color(Color(uiColor:colors[ink] ?? .black)),style:StrokeStyle(lineWidth:3,lineCap:.round,lineJoin:.round))
+                        }.background(.white).frame(height:150).border(.gray)
+                        .overlay { GeometryReader { geo in
+                            Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance:0)
+                                .onChanged { v in
+                                    let pt=CGPoint(x:min(1,max(0,v.location.x/geo.size.width)),y:min(1,max(0,v.location.y/geo.size.height)))
+                                    if paths.isEmpty { paths.append([]) }
+                                    paths[paths.count-1].append(pt)
+                                }.onEnded { _ in paths.append([]) })
+                        } }
+                        HStack { Button("Clear") { paths=[] }; Spacer(); Button("Import PNG / JPG") { imagePicker=true } }
+                        Toggle("Save for reuse",isOn:$reuse)
+                        Button("Place signature") {
+                            let size=CGSize(width:720,height:300)
+                            let image=UIGraphicsImageRenderer(size:size).image { _ in
+                                let p=UIBezierPath(cgPath:makePath(size).cgPath)
+                                (colors[ink] ?? .black).setStroke(); p.lineWidth=6; p.lineCapStyle = .round; p.stroke()
+                            }
+                            setMark(image)
+                        }.disabled(!paths.contains { $0.count>1 })
+                        if FileManager.default.fileExists(atPath:signatureURL.path) {
+                            Button("My signature") { mark=UIImage(contentsOfFile:signatureURL.path) }
+                            Button("Delete saved signature",role:.destructive) {
+                                do { try FileManager.default.removeItem(at:signatureURL); paths=[] } catch { self.error=error.localizedDescription }
+                            }
+                        }
+                    } else {
+                        if request.mode == .stamp {
+                            Picker("Preset",selection:$stamp) { ForEach(["CONFIDENTIAL","COPY","PAID","APPROVED","DRAFT","VOID","RECEIVED",stamp].reduce(into:[String]()){ if !$0.contains($1) { $0.append($1) } },id:\.self){ Text($0) } }
+                            TextField("Stamp text",text:$stamp).textFieldStyle(.roundedBorder).onChange(of:stamp){ stamp=String($0.prefix(64)) }
+                            Picker("Color",selection:$tint){ ForEach(["Red","Blue","Teal","Green","Purple","Orange","Charcoal"],id:\.self){Text($0)} }
+                            Picker("Position",selection:$place){ForEach(["Center","Top","Bottom","Left","Right","Diagonal"],id:\.self){Text($0)}}.onChange(of:place){ value in
+                                location=CGPoint(x:value=="Left" ? 0.25:value=="Right" ? 0.75:0.5,y:value=="Top" ? 0.15:value=="Bottom" ? 0.85:0.5)
+                            }
+                            Toggle("Include date",isOn:$addDate); Toggle("All pages",isOn:$allPages)
+                        }
+                        if let pdfPage=doc?.page(at:page), let overlay=currentImage() {
+                            let size=visualSize(pdfPage)
+                            GeometryReader { geo in
+                                let rect=placement(geo.size,overlay)
+                                ZStack(alignment:.topLeading) {
+                                    Image(uiImage:pdfPage.thumbnail(of:CGSize(width:700,height:900),for:.cropBox)).resizable()
+                                    Image(uiImage:overlay).resizable().frame(width:rect.width,height:rect.height)
+                                        .rotationEffect(.degrees(place=="Diagonal" ? -35:0)).position(x:rect.midX,y:rect.midY)
+                                }.contentShape(Rectangle()).gesture(DragGesture(minimumDistance:0).onChanged { v in
+                                    location=CGPoint(x:v.location.x/geo.size.width,y:v.location.y/geo.size.height)
+                                })
+                            }.aspectRatio(size.width/size.height,contentMode:.fit)
+                        }
+                        Stepper("Page \(page+1) / \(doc?.pageCount ?? 0)",value:$page,in:0...max(0,(doc?.pageCount ?? 1)-1))
+                        HStack { Text("Size"); Slider(value:$width,in:0.12...0.8) }
+                        if request.mode == .sign { Button("Draw new signature") { mark=nil;paths=[] } }
+                        Button(request.mode == .sign ? "Save signed copy" : "Save stamped copy") { export() }.buttonStyle(.borderedProminent)
+                    }
+                }.padding()
+            }.navigationTitle(request.mode.rawValue).toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close"){ dismiss() } } }
+        }.task {
+            doc=PDFDocument(url:cabinet.url(request.entry)); page=min(max(0,request.page),max(0,(doc?.pageCount ?? 1)-1))
+            if doc == nil || doc?.isEncrypted == true { error="Open an unprotected PDF to edit it." }
+        }.fileImporter(isPresented:$imagePicker,allowedContentTypes:[.png,.jpeg]) { response in
+            do {
+                let url=try response.get(), access=url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                guard let sz=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize, sz<=16*1024*1024,
+                      let src=CGImageSourceCreateWithURL(url as CFURL,nil),
+                      let info=CGImageSourceCopyPropertiesAtIndex(src,0,nil) as? [CFString:Any],
+                      let w=info[kCGImagePropertyPixelWidth] as? Int, let h=info[kCGImagePropertyPixelHeight] as? Int,
+                      w>0,h>0,w<=4096,h<=4096,w*h<=8000000, let img=UIImage(contentsOfFile:url.path) else {
+                    error="Select a PNG or JPG under 16 MB, 4096 pixels per side and 8 megapixels."; return
+                }
+                setMark(img)
+            } catch { if (error as NSError).code != NSUserCancelledError { self.error=error.localizedDescription } }
+        }.fullScreenCover(item:$result){ Reader(entry:$0) }
+        .alert("W Reader",isPresented:Binding(get:{error != nil},set:{if !$0 {error=nil}})){Button("OK") {}} message:{ Text(error ?? "") }
+    }
+    func makePath(_ size:CGSize)->Path {
+        var p=Path()
+        for line in paths {
+            for (i,v) in line.enumerated() { let pt=CGPoint(x:v.x*size.width,y:v.y*size.height); if i==0 {p.move(to:pt)} else {p.addLine(to:pt)} }
+        }
+        return p
+    }
+    func setMark(_ image:UIImage) {
+        mark=image
+        if reuse {
+            do {
+                guard let data=image.pngData() else { throw CocoaError(.fileWriteUnknown) }
+                var url=signatureURL
+                try data.write(to:url,options:[.atomic,.completeFileProtection])
+                var settings=URLResourceValues();settings.isExcludedFromBackup=true;try url.setResourceValues(settings)
+            } catch { self.error=error.localizedDescription }
+        }
+    }
+    func currentImage()->UIImage? {
+        if request.mode == .sign { return mark }
+        guard !stamp.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return nil }
+        let label=stamp + (addDate ? " " + Date().formatted(date:.numeric,time:.omitted) : "")
+        let attributes:[NSAttributedString.Key:Any]=[.font:UIFont.boldSystemFont(ofSize:50),.foregroundColor:colors[tint] ?? UIColor.systemRed]
+        let text=NSAttributedString(string:label,attributes:attributes), measured=text.size()
+        return UIGraphicsImageRenderer(size:CGSize(width:ceil(measured.width)+8,height:ceil(measured.height)+8)).image { _ in text.draw(at:CGPoint(x:4,y:4)) }
+    }
+    func placement(_ s:CGSize,_ image:UIImage)->CGRect {
+        let w=min(s.width*width,s.height*0.8*image.size.width/max(1,image.size.height)), h=w*image.size.height/max(1,image.size.width)
+        return CGRect(x:min(max(0,location.x*s.width-w/2),s.width-w),y:min(max(0,location.y*s.height-h/2),s.height-h),width:w,height:h)
+    }
+    func visualSize(_ p:PDFPage)->CGSize {
+        let s=p.bounds(for:.cropBox).size
+        return p.rotation%180==0 ? s : CGSize(width:s.height,height:s.width)
+    }
+    func export() {
+        guard let doc,!doc.isEncrypted,let overlay=currentImage(),let original=doc.dataRepresentation(),let output=PDFDocument(data:original) else { error="An unlocked PDF and a visible mark are required.";return }
+        for i in 0..<doc.pageCount where i == page || allPages {
+            guard let p=doc.page(at:i),let cg=p.pageRef else {error="Unable to read PDF page.";return}
+            let size=visualSize(p), bounds=CGRect(origin:.zero,size:size)
+            let data=UIGraphicsPDFRenderer(bounds:bounds).pdfData { renderer in
+                renderer.beginPage()
+                let ctx=renderer.cgContext;ctx.saveGState()
+                ctx.translateBy(x:0,y:size.height);ctx.scaleBy(x:1,y:-1)
+                ctx.concatenate(cg.getDrawingTransform(.cropBox,rect:bounds,rotate:0,preserveAspectRatio:true))
+                ctx.drawPDFPage(cg);ctx.restoreGState()
+                let rect=placement(size,overlay)
+                ctx.saveGState();ctx.translateBy(x:rect.midX,y:rect.midY)
+                if place=="Diagonal" { ctx.rotate(by:-35 * .pi/180) }
+                overlay.draw(in:CGRect(x:-rect.width/2,y:-rect.height/2,width:rect.width,height:rect.height))
+                ctx.restoreGState()
+            }
+            guard let replacement=PDFDocument(data:data)?.page(at:0) else {error="Unable to write PDF page.";return}
+            output.removePage(at:i);output.insert(replacement,at:i)
+        }
+        let dir=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+        defer {try? FileManager.default.removeItem(at:dir)}
+        do {
+            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+            let stem=(request.entry.name as NSString).deletingPathExtension
+            let url=dir.appending(path:stem+(request.mode == .sign ? " signed.pdf":" stamped.pdf"))
+            guard output.write(to:url) else {throw CocoaError(.fileWriteUnknown)}
+            result=try cabinet.receive(url,save:true)
+        } catch {self.error=error.localizedDescription}
+    }
+}

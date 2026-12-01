@@ -28,3 +28,7 @@ for name in ('word','excel'):
     html = p.with_name('reader.html').read_text().replace('<html lang="en">','<html lang="en" data-format="'+name+'">')
     p.with_name(name+'.html').write_text(html)
 PY
+cp ios/Formats/structured.js ios/Resources/Office/
+for format in txt csv epub odt pptx; do
+  sed "s/data-format=\"FORMAT\"/data-format=\"$format\"/" ios/Formats/structured.html > "ios/Resources/Office/$format.html"
+done
