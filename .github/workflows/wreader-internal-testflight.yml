@@ -1,0 +1,31 @@
+name: W Reader internal TestFlight
+on:
+  push:
+    branches: [release/wreader-internal]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wreader-internal-testflight
+  cancel-in-progress: false
+jobs:
+  upload:
+    if: github.repository == 'bokimmkd/DocuReader' && github.ref == 'refs/heads/release/wreader-internal'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare iPhone project and bundled assets
+        run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          bash ios/prepare-assets.sh
+          xcodegen generate --spec ios/project.yml
+      - name: Sign and upload to internal TestFlight
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          WREADER_DISTRIBUTION_P12_BASE64: ${{ secrets.WREADER_DISTRIBUTION_P12_BASE64 }}
+          WREADER_PROFILE_BASE64: ${{ secrets.WREADER_PROFILE_BASE64 }}
+          APP_STORE_CONNECT_API_KEY_JSON: ${{ secrets.APP_STORE_CONNECT_API_KEY_JSON }}
+        run: bash ios/ci/internal-testflight.sh
