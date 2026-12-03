@@ -7,6 +7,22 @@ sips -z 1024 1024 store-assets/wreader-folder-style-512.png --out "$assets/AppIc
 echo '{"info":{"author":"xcode","version":1}}' > "$assets/Contents.json"
 echo '{"images":[{"filename":"header.png","idiom":"universal"}],"info":{"author":"xcode","version":1}}' > "$assets/Header.imageset/Contents.json"
 echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > "$assets/AppIcon.appiconset/Contents.json"
+# Reuse the ScanCabinet artwork shown in the Android Tools tab.
+python3 - <<'PY'
+import json
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+source = ET.parse("app/src/main/res/drawable/scancabinet_logo.xml").getroot()
+android = "{http://schemas.android.com/apk/res/android}"
+svg = ET.Element("svg", xmlns="http://www.w3.org/2000/svg", viewBox="0 0 108 108", width="108", height="108")
+for path in source.findall("path"):
+    ET.SubElement(svg, "path", fill=path.get(android + "fillColor"), d=path.get(android + "pathData"))
+destination = Path("ios/App/Assets.xcassets/ScanCabinet.imageset")
+destination.mkdir(exist_ok=True)
+ET.ElementTree(svg).write(destination / "ScanCabinet.svg", encoding="utf-8")
+(destination / "Contents.json").write_text(json.dumps({"images":[{"idiom":"universal","filename":"ScanCabinet.svg"}],"info":{"author":"xcode","version":1},"properties":{"preserves-vector-representation":True}}))
+PY
 # Use the exact Android Office renderer and its pinned dependency versions.
 bash scripts/prepare-office-assets.sh
 mkdir -p ios/Resources

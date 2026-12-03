@@ -91,7 +91,12 @@ struct PDFToolsView: View {
         Button(action:tap){card(title,sub,icon,color)}.buttonStyle(.plain)
     }
     func card(_ title:String,_ sub:String,_ icon:String,_ color:Color)->some View {
-        HStack(spacing:10){Image(systemName:icon).foregroundStyle(color).frame(width:38,height:38).background(color.opacity(0.12),in:RoundedRectangle(cornerRadius:9))
+        HStack(spacing:10){
+            if icon == "doc.viewfinder" {
+                Image("ScanCabinet").resizable().scaledToFit().frame(width:38,height:38).clipShape(RoundedRectangle(cornerRadius:8))
+            } else {
+                Image(systemName:icon).foregroundStyle(color).frame(width:38,height:38).background(color.opacity(0.12),in:RoundedRectangle(cornerRadius:9))
+             }
             VStack(alignment:.leading,spacing:2){Text(title).font(.subheadline.bold()).foregroundStyle(.primary);Text(sub).font(.caption).foregroundStyle(.secondary)}
             Spacer();Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
         }.padding(8).background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:10)).overlay(RoundedRectangle(cornerRadius:10).stroke(Color.secondary.opacity(0.3)))
@@ -119,3 +124,4 @@ struct PDFToolsView: View {
         } catch { cabinet.error = error.localizedDescription }
     }
 }
+

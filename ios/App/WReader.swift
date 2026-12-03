@@ -19,6 +19,8 @@ struct Dashboard: View {
     @State private var picking = false
     @State private var saving = false
     @State private var opened: Entry?
+    @State private var readingBook: Entry?
+    @State private var pdfBookID: UUID?
     @State private var list = "Saved"
     @State private var format = "All"
     @State private var search = ""
@@ -97,10 +99,33 @@ struct Dashboard: View {
             do { consume(try result.get(),save:saving) } catch { if (error as NSError).code != NSUserCancelledError { cabinet.error = error.localizedDescription } }
         }
         .onOpenURL { consume($0,save:false) }
-        .sheet(isPresented:Binding(get:{ panel != nil },set:{ if !$0 { panel=nil } })) { panelBody.presentationDetents([.medium,.large]) }
+         .overlay {
+            if let panel {
+                if ["Help & Feedback", "Privacy Policy"].contains(panel) {
+                    helpScreen(panel)
+                        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+                        .accessibilityAddTraits(.isModal)
+                } else {
+                    GeometryReader { geometry in
+                        ZStack {
+                            Color.black.opacity(0.45).ignoresSafeArea().onTapGesture { self.panel = nil }
+                            ViewThatFits(in: .vertical) {
+                                panelDetails.fixedSize(horizontal: false, vertical: true)
+                                ScrollView { panelDetails }
+                            }
+                            .frame(maxWidth: 420)
+                            .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 20))
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 12)
+                        }.frame(width: geometry.size.width, height: geometry.size.height)
+                    }.accessibilityAddTraits(.isModal)
+                }
+            }
+        }
         .sheet(isPresented:Binding(get:{ shareURL != nil },set:{ if !$0 { shareURL=nil } })) { if let shareURL { ShareFile(url:shareURL) } }
         .fullScreenCover(item:$mark) { MarkPDF(request:$0) }
-        .fullScreenCover(item:$opened) { Reader(entry:$0) }
+        .fullScreenCover(item:$opened,onDismiss:{pdfBookID=nil}) { Reader(entry:$0, startsInBookMode:pdfBookID == $0.id) }
+        .fullScreenCover(item:$readingBook) { BookReader(entry:$0,url:cabinet.url($0)) }
         .confirmationDialog("Clear Recent History?",isPresented:$clear) { Button("Clear history",role:.destructive) { cabinet.cleanRecent(days:days,clear:true) } }
         .alert("W Reader",isPresented:Binding(get:{cabinet.error != nil},set:{ if !$0 { cabinet.error = nil } })) { Button("OK") {} } message: { Text(cabinet.error ?? "") }
     }
@@ -167,10 +192,14 @@ struct Dashboard: View {
             }.buttonStyle(.plain)
             Button { cabinet.edit(e.id){$0.favorite.toggle();if $0.favorite {$0.saved=true}} } label:{Image(systemName:e.favorite ? "star.fill":"star").foregroundStyle(e.favorite ? Color.yellow:.secondary).frame(width:32,height:44)}.accessibilityLabel("Favorite")
             if library { Menu {
-                Button("Select"){selecting=true;selection=[e.id]}
+                Button { selecting=true;selection=[e.id] } label: { Label("Select", systemImage:"checkmark.square") }
                 Button("Share file"){do {let dir=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString);try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true);let u=dir.appending(path:(e.name as NSString).lastPathComponent);try FileManager.default.copyItem(at:cabinet.url(e),to:u);shareURL=u}catch{cabinet.error=error.localizedDescription}}
                 if e.ext=="pdf" {Button("Sign PDF"){mark=MarkRequest(entry:e,mode:.sign,page:e.page)};Button("PDF tools"){tab=2}}
-                Button("Rename"){edit(e)};Button("Category & tags"){edit(e)}
+                if ["pdf", "epub", "txt"].contains(e.ext) {
+                    Button { cabinet.edit(e.id){$0.recent=Date()}; if e.ext == "pdf" { pdfBookID=e.id; opened=e } else { readingBook=e } } label: { Label("Book mode", systemImage:"book") }
+                }
+                Button { edit(e) } label: { Label("Rename",systemImage:"pencil") }
+                Button { edit(e) } label: { Label("Category & tags",systemImage:"tag") }
                 if !e.saved {Button("Save locally"){cabinet.edit(e.id){$0.saved=true}}}
                 else {Button("Remove from Library",role:.destructive){editing=e;panel="Remove from Library"}}
             } label:{ Image(systemName:"ellipsis").rotationEffect(.degrees(90)).frame(width:28,height:44) } }
@@ -207,8 +236,7 @@ struct Dashboard: View {
     }
     func actionLabel(_ label:String,_ icon:String)->some View { HStack {Image(systemName:icon).foregroundStyle(.blue).frame(width:22);Text(label).foregroundStyle(.primary);Spacer();Image(systemName:"chevron.right").font(.caption2).foregroundStyle(.secondary)}.frame(minHeight:34).contentShape(Rectangle()) }
     func action(_ label:String,_ icon:String,_ tap:@escaping ()->Void)->some View {Button(action:tap){actionLabel(label,icon)}.buttonStyle(.plain)}
-    var panelBody:some View {
-        ScrollView {
+    var panelDetails:some View {
             VStack(alignment:.leading,spacing:12){
                 HStack {Image("Header").resizable().scaledToFit().frame(width:44,height:44);VStack(alignment:.leading){Text("W Reader").font(.caption.bold()).foregroundStyle(.blue);Text(panel ?? "").font(.title3.bold())};Spacer();Button("Close"){panel=nil}}
                 switch panel {
@@ -228,17 +256,43 @@ struct Dashboard: View {
                 case "Remove from Library":
                     Text("Remove this document from Saved and Favorites? Your original file stays in place.")
                     Button("Remove",role:.destructive){if let e=editing{cabinet.edit(e.id){$0.saved=false;$0.favorite=false}};panel=nil}
-                case "Help & Feedback":
-                    info("Open documents and attachments","Tap Open document and choose a file in Files. From another app, use its share menu when W Reader is offered.")
-                    info("Home, Library and Recent","Choose a format on Home to filter your Library. Tap + Add to save a local copy. Use the star beside a document to add it to Favorites.")
-                    info("PDF tools","Open Tools to sign, add, extract, reorder, rotate or delete pages. Save your result as a new PDF.")
-                case "Privacy Policy":
-                    info("Files and local data","W Reader opens and processes selected files on your device. Your library, categories, tags, favorites and reading positions are stored locally. W Reader does not send document contents to a W Reader server.")
-                    info("Ads and purchases","The free version uses Google Mobile Ads. Where available, use Ad privacy options to manage your choices. Apple processes the optional lifetime purchase through StoreKit.")
                 default:EmptyView()
                 }
             }.frame(maxWidth:.infinity,alignment:.leading).padding(20)
-        }
+    }
+    func helpScreen(_ title: String) -> some View {
+        VStack(spacing: 4) {
+            HStack {
+                Button { panel = nil } label: { Image(systemName: "arrow.left").frame(width: 40, height: 44) }.accessibilityLabel("Back")
+                Text(title).font(.title3.bold())
+                Spacer()
+                Link(destination: URL(string: "mailto:bokimk.ap@gmail.com")!) { Image(systemName: "envelope.fill").frame(width: 44, height: 44) }.accessibilityLabel("Email support")
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        Image("Header").resizable().scaledToFit().frame(width: 48, height: 48)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title == "Privacy Policy" ? "W Reader — Privacy Policy" : "W Reader Help").font(.headline)
+                            Text("Documents · Books · Images").font(.footnote)
+                        }
+                        Spacer()
+                    }.padding(12).background(tintPanel, in: RoundedRectangle(cornerRadius: 14))
+                    if title == "Privacy Policy" {
+                        info("Files and local data", "W Reader opens selected files on your device. Library entries, categories, favorites, reading positions and bookmarks are stored locally. W Reader does not upload document contents or filenames to a W Reader server.")
+                        info("Sharing and printing", "When you share, save or print a document, iOS passes it to the app, file provider or printer that you choose. Those services may handle it under their own policies.")
+                        info("Advertising", "Google Mobile Ads may use device identifiers, approximate location derived from your IP address, ad interactions and diagnostics for ad delivery, measurement and fraud prevention. W Reader does not give the advertising SDK your documents. Where available you can change your choices under Ad privacy options.")
+                        Link("Google privacy policy", destination: URL(string: "https://policies.google.com/privacy")!)
+                        info("Purchases", "Apple handles the optional Ad-free Lifetime purchase. Restore Purchase checks your entitlement with Apple. No W Reader account is required.")
+                    } else {
+                        info("Open documents and attachments", "Tap Open document and choose a file in Files. W Reader reads PDF, Word, Excel, TXT, CSV, PowerPoint, EPUB, RTF, ODT and images locally. From another app, open its share menu and choose W Reader when available.")
+                        info("Home, Library and Recent", "Choose a format on Home to filter your Library. Tap + Add to save a local copy. Tap a star to favorite a document. Use the menu beside a row to rename it, share it or edit its category and tags.")
+                        info("PDF tools", "Open Tools to sign, add, extract, reorder, rotate or delete pages. Save the result as a new PDF.")
+                        info("Ad-free Lifetime", "Buy once in Settings to remove banners. Use Restore Purchase with the Apple Account that made the purchase.")
+                    }
+                }.padding(.vertical, 6)
+            }
+        }.padding(.horizontal, 14).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     func info(_ title:String,_ body:String)->some View {VStack(alignment:.leading,spacing:6){Text(title).font(.headline).foregroundStyle(.blue);Text(body).font(.body)}.frame(maxWidth:.infinity,alignment:.leading).padding(12).background(tintPanel,in:RoundedRectangle(cornerRadius:10))}
 }

@@ -30,6 +30,7 @@ struct Reader: View {
     @EnvironmentObject var library: Cabinet
     @Environment(\.dismiss) var dismiss
     let entry: Entry
+    var startsInBookMode = false
     @State private var pdf = PDFView()
     @State private var page = 0
     @State private var total = 0
@@ -77,6 +78,8 @@ struct Reader: View {
                         }.padding(6)
                     }.onAppear {
                         guard pdf.document == nil else { return }
+                        pdfBook = startsInBookMode
+                        if pdfBook { pdfMarks = UserDefaults.standard.array(forKey: "pdf.book." + entry.id.uuidString) as? [Int] ?? [] }
                         pdf.displayMode = .singlePageContinuous
                         pdf.autoScales = true
                         pdf.document = PDFDocument(url: library.url(entry))
@@ -161,3 +164,4 @@ struct ShareFile: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
+
