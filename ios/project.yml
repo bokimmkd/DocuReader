@@ -44,10 +44,20 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.blw.wreader.ios.tests
+  WReaderUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: WReader
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.blw.wreader.ios.uitests
 schemes:
   WReader:
     build:
       targets:
         WReader: all
     test:
-      targets: [WReaderTests]
+      targets: [WReaderTests, WReaderUITests]
