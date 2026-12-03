@@ -25,7 +25,7 @@ bundle=com.blw.wreader.ios
 profile_uuid=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$work/profile.plist")
 [[ $(/usr/libexec/PlistBuddy -c 'Print Entitlements:application-identifier' "$work/profile.plist") == "$team.$bundle" ]]
 [[ $(/usr/libexec/PlistBuddy -c 'Print Entitlements:get-task-allow' "$work/profile.plist") == false ]]
-profile_dir="$HOME/Library/MobileDevice/Provisioning Profiles"
+profile_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 mkdir -p "$profile_dir"
 profile_path="$profile_dir/$profile_uuid.mobileprovision"
 cp "$work/profile.mobileprovision" "$profile_path"
@@ -34,7 +34,15 @@ keychain_password=$(openssl rand -hex 24)
 security create-keychain -p "$keychain_password" "$keychain"
 security set-keychain-settings -lut 3600 "$keychain"
 security unlock-keychain -p "$keychain_password" "$keychain"
-security import "$work/distribution.p12" -k "$keychain" -P '' -T /usr/bin/codesign -T /usr/bin/security
+# Import each half of the identity in the native formats accepted by Security.framework.
+openssl3="$(brew --prefix openssl@3)/bin/openssl"
+"$openssl3" pkcs12 -in "$work/distribution.p12" -passin pass: -clcerts -nokeys |
+  "$openssl3" x509 -outform DER -out "$work/distribution.cer"
+"$openssl3" pkcs12 -in "$work/distribution.p12" -passin pass: -nocerts -noenc |
+  "$openssl3" rsa -traditional -out "$work/distribution-rsa.pem"
+security import "$work/distribution.cer" -k "$keychain" -t cert
+security import "$work/distribution-rsa.pem" -k "$keychain" -t priv -f openssl -T /usr/bin/codesign -T /usr/bin/security
+rm -f "$work/distribution-rsa.pem" "$work/distribution.p12"
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
 security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
 security find-identity -v -p codesigning "$keychain" | grep -q 'Apple Distribution:'
@@ -55,10 +63,20 @@ options = dict(method="app-store-connect", destination="upload", teamID=team,
 PY
 unset WREADER_DISTRIBUTION_P12_BASE64 WREADER_PROFILE_BASE64 APP_STORE_CONNECT_API_KEY_JSON
 
+# Apply manual signing to the app target alone; Swift package resource bundles have no profiles.
+ruby -ryaml -rjson - "$team" "$profile_uuid" <<'RUBY'
+team, profile = ARGV
+spec = YAML.load_file('ios/project.yml')
+settings = spec.fetch('targets').fetch('WReader').fetch('settings').fetch('base')
+settings.merge!('DEVELOPMENT_TEAM' => team, 'CODE_SIGN_STYLE' => 'Manual',
+                'CODE_SIGN_IDENTITY[sdk=iphoneos*]' => 'Apple Distribution',
+                'PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]' => profile)
+File.write('ios/internal-ci.json', JSON.generate(spec))
+RUBY
+xcodegen generate --spec ios/internal-ci.json
 xcodebuild archive -project ios/WReader.xcodeproj -scheme WReader -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$work/WReader.xcarchive" \
-  DEVELOPMENT_TEAM="$team" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" \
-  PROVISIONING_PROFILE_SPECIFIER="$profile_uuid" CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+  CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
 app="$work/WReader.xcarchive/Products/Applications/WReader.app"
 codesign --verify --deep --strict "$app"
 [[ $(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist") == "$bundle" ]]
