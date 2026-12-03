@@ -26,6 +26,7 @@ struct PDFSurface: UIViewRepresentable {
 }
 
 struct Reader: View {
+    @EnvironmentObject var store: LifetimeStore
     @EnvironmentObject var library: Cabinet
     @Environment(\.dismiss) var dismiss
     let entry: Entry
@@ -128,6 +129,7 @@ struct Reader: View {
                 }
             }
         }
+        .safeAreaInset(edge:.bottom,spacing:0) { if !store.active { ReaderAdSlot() } }
         .fullScreenCover(isPresented:$book) { BookReader(entry:entry,url:library.url(entry)) }
         .fullScreenCover(item:$markRequest) { MarkPDF(request:$0) }
         .sheet(isPresented: Binding(get: { share != nil }, set: { if !$0 { share = nil } })) {

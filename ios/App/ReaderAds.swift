@@ -43,7 +43,7 @@ private struct TestBanner:UIViewRepresentable {
     func makeUIView(context:Context) -> BannerView {
         let size = inline ? adSizeFor(cgSize:CGSize(width:300,height:250)) : largeAnchoredAdaptiveBanner(width:width)
         let banner = BannerView(adSize:size)
-        banner.adUnitID = "ca-app-pub-3940256099942544/2435281174"
+        banner.adUnitID = inline ? "ca-app-pub-3940256099942544/2934735716" : "ca-app-pub-3940256099942544/2435281174"
         banner.delegate = context.coordinator
         banner.load(Request())
         return banner
@@ -66,4 +66,3 @@ struct ReaderAdSlot:View {
         }
     }
 }
-
