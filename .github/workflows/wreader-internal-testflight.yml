@@ -11,7 +11,7 @@ concurrency:
 jobs:
   upload:
     if: github.repository == 'bokimmkd/DocuReader' && github.ref == 'refs/heads/release/wreader-internal'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -19,6 +19,8 @@ jobs:
           persist-credentials: false
       - name: Prepare iPhone project and bundled assets
         run: |
+          sdk_version=$(xcrun --sdk iphoneos --show-sdk-version)
+          [[ ${sdk_version%%.*} -ge 26 ]] || { echo "TestFlight requires iOS SDK 26 or newer"; exit 1; }
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           bash ios/prepare-assets.sh
           xcodegen generate --spec ios/project.yml
