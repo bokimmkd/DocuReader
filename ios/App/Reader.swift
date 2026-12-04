@@ -31,6 +31,9 @@ struct Reader: View {
     @Environment(\.dismiss) var dismiss
     let entry: Entry
     var startsInBookMode = false
+    var convertOnOpen = false
+    @State private var namedCopy = ""
+    @State private var converted: Entry?
     @State private var pdf = PDFView()
     @State private var page = 0
     @State private var total = 0
@@ -90,11 +93,16 @@ struct Reader: View {
                         if let current = pdf.currentPage, let doc = pdf.document { page = doc.index(for: current) }
                     }.onDisappear { if remember && !locked && total > 0 { library.edit(entry.id) { $0.page = page } } }
                 } else if ["docx","xlsx","txt","csv","epub","odt","pptx"].contains(entry.ext) {
-                    OfficeReader(displayName:entry.name,url: library.url(entry), format: ["xlsx":"excel","docx":"word"][entry.ext] ?? entry.ext)
-                } else { Preview(url: library.url(entry)) }
+                    OfficeReader(autoConvert:convertOnOpen,displayName:entry.name,url: library.url(entry), format: ["xlsx":"excel","docx":"word"][entry.ext] ?? entry.ext)
+                } else {
+                    Preview(url: library.url(entry)).onAppear {
+                        if convertOnOpen && namedCopy.isEmpty { openConversion() }
+                    }
+                }
             }
         }
         .overlay { readerDialog }
+        .fullScreenCover(item:$converted){ Reader(entry:$0) }
         .fullScreenCover(item:$editor) { PageOrganizer(request:$0) }
         .safeAreaInset(edge:.bottom,spacing:0) { if !store.active { ReaderAdSlot() } }
         .fullScreenCover(isPresented:$book) { BookReader(entry:entry,url:library.url(entry)) }
@@ -130,6 +138,7 @@ struct Reader: View {
                     }
                 }
                 if ["txt","epub"].contains(entry.ext) { Button("Book mode") { book=true } }
+                if simpleFormat { Button("Convert to PDF",systemImage:"doc.badge.arrow.up"){openConversion()} }
                 if !currentEntry.saved { Button("Save to Library",systemImage:"arrow.down.to.line") { library.edit(entry.id){ $0.saved=true } } }
                 Button("Share file",systemImage:"square.and.arrow.up") { shareFile() }
                 if isPDF && !locked {
@@ -182,6 +191,8 @@ struct Reader: View {
             } else {
                 BrandDialog(title:panel,cancel:{self.panel=nil}) {
                     switch panel {
+                    case "Convert to PDF":
+                        OutlinedDocumentField(title:"New PDF name",symbol:"doc"){TextField("New PDF name",text:$namedCopy)}
                     case "Pages":
                         ScrollView { LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:3)) {
                             ForEach(0..<total,id:\.self) { index in
@@ -198,12 +209,31 @@ struct Reader: View {
                     }
                     HStack {
                         Spacer();Button("Close"){self.panel=nil}
+                        if panel=="Convert to PDF" { Button("Save PDF") { convertSimple() }.buttonStyle(.borderedProminent).disabled(!validPDFName(namedCopy)) }
                         if panel=="Go to page" { Button("Go") { if let n=Int(pageNumber) { go(n-1) } }.disabled((Int(pageNumber) ?? 0)<1 || (Int(pageNumber) ?? 0)>total) }
                         if panel=="Find in document" { Button("Find") { self.panel=nil; find() }.disabled(query.isEmpty) }
                     }
                 }
             }
         }
+    }
+
+    private var simpleFormat: Bool { ["jpeg","jpg","png","webp","rtf"].contains(entry.ext) }
+    private func openConversion() { namedCopy=(entry.name as NSString).deletingPathExtension+".pdf";panel="Convert to PDF" }
+    private func convertSimple() {
+        do {
+            let url=library.url(entry)
+            let output:PDFDocument
+            if entry.ext=="rtf" {
+                let text=try NSAttributedString(url:url,options:[.documentType:NSAttributedString.DocumentType.rtf],documentAttributes:nil)
+                let data=try PaperRenderer(landscape:false).render(UISimpleTextPrintFormatter(attributedText:text))
+                guard let result=PDFDocument(data:data) else { throw CocoaError(.fileReadCorruptFile) }; output=result
+            } else {
+                guard let img=UIImage(contentsOfFile:url.path),let sheet=PDFPage(image:img) else { throw CocoaError(.fileReadCorruptFile) }
+                output=PDFDocument(); output.insert(sheet,at:0)
+            }
+            converted=try storePDF(output,name:namedCopy,in:library);panel=nil
+        } catch {problem=error.localizedDescription}
     }
 
     func setupPages() {

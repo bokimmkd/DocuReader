@@ -8,7 +8,7 @@ struct WReader: App {
     @StateObject private var cabinet = Cabinet()
     @StateObject private var store = LifetimeStore()
     var body: some Scene {
-        WindowGroup { Dashboard().environmentObject(cabinet).environmentObject(store) }
+        WindowGroup { Dashboard().tint(ReaderBrand.blue).environmentObject(cabinet).environmentObject(store) }
     }
 }
 
@@ -19,13 +19,14 @@ struct Dashboard: View {
     @State private var tab = 0
     @State private var picking = false
     @State private var saving = false
+    @State private var convertNext = false
+    @State private var convertID: UUID?
     @State private var opened: Entry?
     @State private var readingBook: Entry?
     @State private var pdfBookID: UUID?
     @State private var list = "Saved"
     @State private var format = "All"
     @State private var search = ""
-    @State private var clear = false
     @AppStorage("recentDays") private var days = 30
     @AppStorage("rememberPage") private var remember = true
     @AppStorage("appearance") private var appearance = "System"
@@ -53,7 +54,7 @@ struct Dashboard: View {
     @State private var mark: MarkRequest?
     @Environment(\.colorScheme) var scheme
     static let types = ["PDF","DOCX","XLSX","TXT","CSV","PPTX","EPUB","RTF","ODT","Images"]
-    var tintPanel: Color { scheme == .dark ? Color(red:0.12,green:0.16,blue:0.21) : Color(red:0.90,green:0.94,blue:0.97) }
+    var tintPanel: Color { ReaderBrand.panel(scheme) }
     var collections: [String] { Array(Set(customCategories.components(separatedBy:"\n") + cabinet.entries.map(\.category))).filter { !$0.isEmpty && $0 != "Uncategorized" }.sorted() }
     func tags(_ text:String) -> [String] { text.split(separator:",").map { $0.trimmingCharacters(in:.whitespaces) }.filter { !$0.isEmpty } }
     var shown: [Entry] {
@@ -81,7 +82,7 @@ struct Dashboard: View {
                     switch tab {
                     case 0: ScrollView { home }
                     case 1: library
-                    case 2: PDFToolsView(convert:{ pick(save:false) }, edit:{ pdfTask = $0 }, mark:{ mark = $0 })
+                    case 2: PDFToolsView(convert:{ pick(save:false,convert:true) }, edit:{ pdfTask = $0 }, mark:{ mark = $0 })
                     default: ScrollView { settings }
                     }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
@@ -116,14 +117,15 @@ struct Dashboard: View {
             cabinet.cleanRecent(days:days); await store.start(); if !store.active { ReaderAds.shared.prepare() } }
         .onChange(of: days) { cabinet.cleanRecent(days:$0) }
         .onChange(of: phase) { if $0 == .active { cabinet.cleanRecent(days:days) } }
-        .fileImporter(isPresented:$picking,allowedContentTypes:locating.flatMap { UTType(filenameExtension:$0.ext) }.map { [$0] } ?? Cabinet.types) { result in
+        .fileImporter(isPresented:$picking,allowedContentTypes:locating.flatMap { UTType(filenameExtension:$0.ext) }.map { [$0] } ?? (convertNext ? Cabinet.types.filter { $0 != .pdf } : Cabinet.types)) { result in
+            defer { convertNext=false }
             if let entry = locating {
                 locating = nil
                 do { _ = try cabinet.receive(try result.get(),save:entry.saved,replacing:entry) }
                 catch { if (error as NSError).code != NSUserCancelledError { cabinet.error=error.localizedDescription } }
                 return
             }
-            do { consume(try result.get(),save:saving) } catch { if (error as NSError).code != NSUserCancelledError { cabinet.error = error.localizedDescription } }
+            do { consume(try result.get(),save:saving,convert:convertNext) } catch { if (error as NSError).code != NSUserCancelledError { cabinet.error = error.localizedDescription } }
         }
         .onOpenURL { consume($0,save:false) }
          .overlay {
@@ -150,21 +152,20 @@ struct Dashboard: View {
             PageOrganizer(request:task, chooseTab:{ next in tab=next; pdfTask=nil })
         }
         .fullScreenCover(item:$mark) { MarkPDF(request:$0) }
-        .fullScreenCover(item:$opened,onDismiss:{pdfBookID=nil}) { Reader(entry:$0, startsInBookMode:pdfBookID == $0.id) }
+        .fullScreenCover(item:$opened,onDismiss:{pdfBookID=nil;convertID=nil}) { Reader(entry:$0, startsInBookMode:pdfBookID == $0.id, convertOnOpen:convertID == $0.id) }
         .fullScreenCover(item:$readingBook) { BookReader(entry:$0,url:cabinet.url($0)) }
-        .confirmationDialog("Clear Recent History?",isPresented:$clear) { Button("Clear history",role:.destructive) { cabinet.cleanRecent(days:days,clear:true) } }
         .alert("W Reader",isPresented:Binding(get:{cabinet.error != nil},set:{ if !$0 { cabinet.error = nil } })) { Button("OK") {} } message: { Text(cabinet.error ?? "") }
     }
     func typeName(_ s:String) -> String { ["DOCX":"Word","XLSX":"Excel","PPTX":"PowerPoint"][s] ?? s }
     func badge(_ s:String) -> some View {
-        let style:(String,Color) = ["PDF":("doc.richtext.fill",.red),"DOCX":("doc.text.fill",.blue),"XLSX":("tablecells.fill",.green),"TXT":("doc.plaintext.fill",.gray)][s] ?? ("doc.fill",.indigo)
-        return Image(systemName:style.0).foregroundStyle(style.1).frame(width:34,height:34).background(style.1.opacity(0.1),in:RoundedRectangle(cornerRadius:7))
+        let glyph=FileGlyph(ext:s)
+        return glyph.frame(width:36,height:36).background(glyph.color.opacity(0.12),in:RoundedRectangle(cornerRadius:8))
     }
     var home: some View {
         VStack(alignment:.leading,spacing:8) {
-            Button { pick(save:false) } label:{ Label("Open document",systemImage:"folder").fontWeight(.semibold).frame(maxWidth:.infinity,minHeight:36) }.buttonStyle(.borderedProminent)
+            Button { pick(save:false) } label:{ Label("Open document",systemImage:"folder").font(.subheadline.bold()).foregroundStyle(.white).frame(maxWidth:.infinity,minHeight:44).background(ReaderBrand.blue,in:RoundedRectangle(cornerRadius:14)) }.buttonStyle(.plain)
             HStack { ForEach(Self.types.prefix(4),id:\.self) { t in
-                Button { openList("Saved",t) } label:{ VStack(spacing:0){badge(t); Text(typeName(t)).font(.caption.bold())}.frame(maxWidth:.infinity).padding(.vertical,4).background(tintPanel,in:RoundedRectangle(cornerRadius:10)) }.buttonStyle(.plain)
+                Button { openList("Saved",t) } label:{ VStack(spacing:2){FileGlyph(ext:t);Text(typeName(t)).font(.caption.bold())}.frame(maxWidth:.infinity,minHeight:56).background(scheme == .dark ? Color(white:0.145) : Color(red:0.93,green:0.95,blue:0.97),in:RoundedRectangle(cornerRadius:12)).overlay(RoundedRectangle(cornerRadius:12).stroke(Color.secondary.opacity(0.17))) }.buttonStyle(.plain)
             } }
             ScrollView(.horizontal,showsIndicators:false){ HStack { ForEach(Self.types.dropFirst(4),id:\.self) { t in FormatChip(title:typeName(t)) { openList("Saved",t) } } } }
             section("Recent",Array(recent.prefix(3)))
@@ -174,7 +175,7 @@ struct Dashboard: View {
     func section(_ title:String,_ entries:[Entry]) -> some View {
         VStack(spacing:0){
             HStack { Text(title).font(.headline); Spacer(); Button("See all"){ openList(title == "Recent" ? "Recent":"Saved",title == "Recent" ? "All":"Favorites") }.font(.subheadline) }.padding(.vertical,7)
-            if entries.isEmpty { Text(title == "Recent" ? "No recent documents":"No favorites yet").font(.footnote).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading) }
+            if entries.isEmpty { Text(title == "Recent" ? "Your opened documents will appear here":"☆  Star documents for quick access").font(.footnote).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading) }
             ForEach(entries) { e in row(e,library:false); Divider() }
         }
     }
@@ -264,7 +265,7 @@ struct Dashboard: View {
             } label:{
                 HStack(spacing:8){ if library && selecting { Image(systemName:selection.contains(e.id) ? "checkmark.square.fill":"square") };badge(e.ext.uppercased())
                     VStack(alignment:.leading,spacing:1){ Text(e.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(library ? [e.category,e.tags,e.saved ? "Saved locally":"Recent"].filter{ !$0.isEmpty }.joined(separator:" · ") : typeName(e.ext.uppercased())+" · "+(e.ext=="pdf" ? "Page \(e.page+1)" : "Local file")).font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                        Text(library ? [e.category,e.tags,e.saved ? "Saved locally":"Recent"].filter{ !$0.isEmpty }.joined(separator:" · ") : typeName(e.ext.uppercased())+" · "+(e.ext=="pdf" && e.page>0 ? "Page \(e.page+1)" : "Local file")).font(.caption).lineLimit(1).foregroundStyle(.secondary)
                     };Spacer(minLength:0)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -305,8 +306,8 @@ struct Dashboard: View {
     }
     func edit(_ e:Entry){editing=e;name=(e.name as NSString).deletingPathExtension;editCategory=e.category;editTags=e.tags;panel="Edit document"}
     func openList(_ collection:String,_ type:String){list=collection;format=type;category="All categories";tag="All tags";search="";tab=1}
-    func pick(save:Bool){saving=save;picking=true}
-    func consume(_ url:URL,save:Bool){do{let e=try cabinet.receive(url,save:save);if !save{opened=e}}catch{cabinet.error=error.localizedDescription}}
+    func pick(save:Bool,convert:Bool=false){saving=save;convertNext=convert;picking=true}
+    func consume(_ url:URL,save:Bool,convert:Bool=false){do{let e=try cabinet.receive(url,save:save);if !save{convertID=convert ? e.id:nil;opened=e}}catch{cabinet.error=error.localizedDescription}}
     var settings: some View {
         VStack(alignment:.leading,spacing:3){
             settingsHeading("Appearance","paintpalette",.blue)
@@ -435,11 +436,13 @@ struct Dashboard: View {
                         info("PDF tools", "Open Tools to sign, add, extract, reorder, rotate or delete pages. Save the result as a new PDF.")
                         info("Ad-free Lifetime", "Buy once in Settings to remove banners. Use Restore Purchase with the Apple Account that made the purchase.")
                     }
+                    Link(destination:URL(string:"mailto:bokimk.ap@gmail.com")!) {Label("Contact support",systemImage:"envelope").frame(maxWidth:.infinity)}.buttonStyle(.bordered)
+                    Text("W Reader "+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "")).font(.caption).frame(maxWidth:.infinity)
                 }.padding(.vertical, 6)
             }
         }.padding(.horizontal, 14).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-    func info(_ title:String,_ body:String)->some View {VStack(alignment:.leading,spacing:6){Text(title).font(.headline).foregroundStyle(.blue);Text(body).font(.body)}.frame(maxWidth:.infinity,alignment:.leading).padding(12).background(tintPanel,in:RoundedRectangle(cornerRadius:10))}
+    func info(_ title:String,_ body:String)->some View {VStack(alignment:.leading,spacing:6){Text(title).font(.headline).foregroundStyle(.blue);Text(body).font(.body)}.frame(maxWidth:.infinity,alignment:.leading).padding(16).background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:16))}
 }
 
 struct ReaderTabBar: View {
@@ -448,7 +451,7 @@ struct ReaderTabBar: View {
     private let titles = ["Home","Library","Tools","Settings"]
     private let symbols = ["house","folder","wrench","gearshape"]
     @Environment(\.colorScheme) private var scheme
-    private var background: Color { scheme == .dark ? Color(red:0.12,green:0.16,blue:0.21) : Color(red:0.90,green:0.94,blue:0.97) }
+    private var background: Color { ReaderBrand.panel(scheme) }
     var body: some View {
                 HStack(spacing:0) {
                     ForEach(titles.indices,id:\.self) { i in

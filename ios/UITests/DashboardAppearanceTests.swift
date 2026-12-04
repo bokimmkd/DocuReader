@@ -50,6 +50,31 @@ final class DashboardAppearanceTests: XCTestCase {
         capture("Sign-PDF")
     }
 
+    func testDocumentReaderAndBrandedDialogs() {
+        let app=XCUIApplication()
+        app.launchArguments=["-appearance","Light","-sample-library-pdf"]
+        app.launch();app.buttons["Library"].tap()
+        let libraryMenu=app.buttons["Actions for Sample guide.pdf"]
+        XCTAssertTrue(libraryMenu.waitForExistence(timeout:10))
+        func capture(_ name:String) {
+            let shot=XCTAttachment(screenshot:app.screenshot());shot.name=name;shot.lifetime = .keepAlways;add(shot)
+        }
+        libraryMenu.tap();app.buttons["PDF tools"].tap();app.buttons["Share with password"].tap()
+        XCTAssertTrue(app.secureTextFields["Confirm password"].waitForExistence(timeout:6))
+        capture("Protected-copy");app.buttons["Cancel"].tap()
+        app.staticTexts["Sample guide.pdf"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Go to"].waitForExistence(timeout:6));capture("PDF-reader")
+        app.buttons["Pages"].tap();XCTAssertTrue(app.buttons["Page 3"].waitForExistence(timeout:6))
+        capture("PDF-thumbnails");app.buttons["Page 3"].tap()
+        app.buttons["Back"].tap()
+        app.buttons["Categories"].tap()
+        XCTAssertTrue(app.textFields["New category"].waitForExistence(timeout:6))
+        capture("Categories");app.buttons["Done"].tap()
+        app.buttons["Settings"].tap()
+        app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "Keep Recent files")).firstMatch.tap()
+        XCTAssertTrue(app.textFields["Days"].waitForExistence(timeout:6));capture("Keep-recent")
+    }
+
     func testDashboardScreensInBothAppearances() {
         for appearance in ["Light", "Dark"] {
             let app = XCUIApplication()

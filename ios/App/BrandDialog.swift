@@ -58,3 +58,34 @@ struct PDFPasswordForm: View {
         }
     }
 }
+
+enum ReaderBrand {
+    static let blue = Color(red: 8/255, green: 105/255, blue: 232/255)
+    static func panel(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red:0.12,green:0.16,blue:0.21) : Color(red:0.90,green:0.94,blue:0.97)
+    }
+}
+
+struct FileGlyph: View {
+    let ext: String
+    @Environment(\.colorScheme) private var scheme
+    var color: Color {
+        switch ext {
+        case "PDF": scheme == .dark ? Color(red:0.94,green:0.36,blue:0.33) : Color(red:0.90,green:0.28,blue:0.26)
+        case "DOCX": scheme == .dark ? Color(red:0.40,green:0.71,blue:1) : Color(red:0.09,green:0.42,blue:0.88)
+        case "XLSX": scheme == .dark ? Color(red:0.21,green:0.78,blue:0.48) : Color(red:0.08,green:0.54,blue:0.36)
+        default: Color(red:0.45,green:0.55,blue:0.67)
+        }
+    }
+    var body: some View {
+        ZStack {
+            if ext == "PDF" {
+                RoundedRectangle(cornerRadius:1.5).stroke(color,lineWidth:1.6).frame(width:14,height:14).offset(x:-2,y:2)
+                RoundedRectangle(cornerRadius:2).fill(color).frame(width:16,height:15).offset(x:2,y:-2)
+                Text(verbatim:"PDF").font(.system(size:6.5,weight:.heavy)).foregroundStyle(.white).offset(x:2,y:-2)
+            } else {
+                Image(systemName:ext=="XLSX" ? "tablecells.fill" : "doc.text.fill").font(.system(size:19,weight:.semibold)).foregroundStyle(color)
+            }
+        }.frame(width:24,height:24).accessibilityHidden(true)
+    }
+}

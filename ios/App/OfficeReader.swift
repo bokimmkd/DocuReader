@@ -9,6 +9,8 @@ struct OfficeReader: View {
     @State private var exportName=""
     @State private var landscape=false
     @State private var exported: Entry?
+    var autoConvert=false
+    @State private var autoHandled=false
     let displayName:String
     let url: URL
     let format: String
@@ -42,9 +44,20 @@ struct OfficeReader: View {
                         control.present(animated:true)
                     }
                 } label: { Image(systemName:"printer") }
-                Button { landscape = excel || ["csv","pptx"].contains(format); exportName=(displayName as NSString).deletingPathExtension;exportOptions=true } label:{Image(systemName:"doc.badge.arrow.up")}
+                Button { landscape = excel || ["csv","pptx"].contains(format); exportName=(displayName as NSString).deletingPathExtension;exportOptions=true } label:{Image(systemName:"doc.badge.arrow.up")}.accessibilityLabel("Convert to PDF")
             }.padding(.horizontal)
             OfficeSurface(url:url,format:format,created:{ web = $0 })
+                .task(id:web.map(ObjectIdentifier.init)) {
+                    guard let web, autoConvert, !autoHandled else {return}
+                    for _ in 0..<200 {
+                        if Task.isCancelled {return}
+                        if (try? await web.evaluateJavaScript("document.readyState === 'complete' && document.body && document.body.childElementCount > 0 && !document.querySelector('#loading')")) as? Bool == true {
+                            autoHandled=true;landscape=excel || ["csv","pptx"].contains(format);exportName=(displayName as NSString).deletingPathExtension;exportOptions=true;return
+                        }
+                        try? await Task.sleep(for:.milliseconds(100))
+                    }
+                    if !Task.isCancelled { problem="The document is still loading. Use Convert to PDF when it opens." }
+                }
         }.overlay {
             if searchOpen {
                 BrandDialog(title:"Find in document",cancel:{searchOpen=false}) {

@@ -62,7 +62,7 @@ struct PageOrganizer: View {
     @State private var name = ""
     @State private var saved: Entry?
     @State private var error: String?
-    private enum Dialog { case extract, add, save }
+    private enum Dialog { case extract, add, start, save }
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
     private var single: Int? { selection.count == 1 ? pages.firstIndex { selection.contains($0.id) } : nil }
 
@@ -110,8 +110,10 @@ struct PageOrganizer: View {
             do {
                 pages = try read(cabinet.url(request.entry))
                 name = (request.entry.name as NSString).deletingPathExtension + " edited"
-                if request.action == .extract { dialog = .extract }
-                if request.action == .add { adding = true }
+                if request.chooseStartingPages {
+                    incoming=pages; included=Set(pages.map(\.id)); dialog = .start
+                } else if request.action == .extract { dialog = .extract }
+                else if request.action == .add { adding = true }
             } catch { self.error = error.localizedDescription }
         }
         .fileImporter(isPresented: $adding, allowedContentTypes: [.pdf]) { result in
@@ -127,12 +129,14 @@ struct PageOrganizer: View {
 
     @ViewBuilder private var dialogs: some View {
         switch dialog {
-        case .extract, .add:
+        case .extract, .add, .start:
             let isAdd = dialog == .add
-            let source = isAdd ? incoming : pages
+            let isStart = dialog == .start
+            let chooseSource = isAdd || isStart
+            let source = chooseSource ? incoming : pages
             let indexes = PageRange.indexes(range, count: source.count)
-            BrandDialog(title: isAdd ? "Add pages from PDF" : "Extract selected pages", cancel: closeDialog) {
-                if isAdd {
+            BrandDialog(title: isStart ? "Choose starting pages" : isAdd ? "Add pages from PDF" : "Extract selected pages", cancel: cancelDialog) {
+                if chooseSource {
                     HStack {
                         Button("All") { included = Set(incoming.map(\.id)); range = "" }
                         Button("Clear") { included = []; range = "" }
@@ -143,15 +147,18 @@ struct PageOrganizer: View {
                 TextField("e.g. 2, 5, 10-12", text: $range).textFieldStyle(.roundedBorder).autocorrectionDisabled()
                 if !range.isEmpty && indexes == nil { Text("Enter page numbers or ascending ranges from 1 to \(source.count).").font(.caption).foregroundStyle(.red) }
                 HStack {
-                    Spacer(); Button("Cancel", action: closeDialog)
+                    Spacer(); Button("Cancel", action: cancelDialog)
                     Button {
                         if let indexes {
                             let kept = indexes.map { source[$0] }
                             if isAdd { pages += kept } else { pages = kept; selection = [] }
-                        } else if isAdd { pages += incoming.filter { included.contains($0.id) } }
+                        } else if chooseSource {
+                            let kept=incoming.filter { included.contains($0.id) }
+                            if isStart {pages=kept} else {pages += kept}
+                        }
                         closeDialog()
-                    } label: { Label(isAdd ? "Add pages" : "Keep pages", systemImage: isAdd ? "plus" : "scissors") }
-                    .disabled(indexes == nil && !(isAdd && range.isEmpty && !included.isEmpty))
+                    } label: { Label(isStart ? "Continue" : isAdd ? "Add pages" : "Keep pages", systemImage: isAdd ? "plus" : "scissors") }
+                    .disabled(indexes == nil && !(chooseSource && range.isEmpty && !included.isEmpty))
                 }
             }
         case .save:
@@ -163,13 +170,14 @@ struct PageOrganizer: View {
         case nil: EmptyView()
         }
     }
+    private func cancelDialog() { let leaving = dialog == .start;closeDialog();if leaving { dismiss() } }
     private func closeDialog() { dialog = nil; range = ""; incoming = []; included = [] }
     private func grid(_ items: [EditorPage], picked: Binding<Set<UUID>>) -> some View {
         LazyVGrid(columns: columns, spacing: 6) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 PageTile(item: item, number: index + 1, selected: picked.wrappedValue.contains(item.id)) {
                     if !picked.wrappedValue.insert(item.id).inserted { picked.wrappedValue.remove(item.id) }
-                    if dialog == .add { range = "" }
+                    if dialog == .add || dialog == .start { range = "" }
                 }
             }
         }
