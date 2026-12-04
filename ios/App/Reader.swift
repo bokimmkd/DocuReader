@@ -46,11 +46,18 @@ struct Reader: View {
     @State private var share: URL?
     @AppStorage("rememberPage") private var remember = true
 
+    @State private var panel: String?
+    @State private var pageNumber = ""
+    @State private var editor: LibraryPDFTask?
+    private var currentEntry: Entry { library.entries.first { $0.id == entry.id } ?? entry }
+    private var isPDF: Bool { entry.ext == "pdf" }
+
     var body: some View {
-        NavigationStack {
+        VStack(spacing:4) {
+            header
             Group {
-                if entry.ext == "pdf" {
-                    VStack(spacing: 4) {
+                if isPDF {
+                    VStack(spacing: 2) {
                         if locked {
                             SecureField("PDF password", text: $password).textFieldStyle(.roundedBorder)
                             Button("Unlock") {
@@ -58,24 +65,17 @@ struct Reader: View {
                                 else { problem = "Incorrect password." }
                                 password = ""
                             }
-                        } else if finding {
-                            TextField("Find text", text: $query).textFieldStyle(.roundedBorder).onSubmit { find() }
-                        }
-                        PDFSurface(view: pdf)
-                        HStack {
-                            Button { pdf.goToPreviousPage(nil) } label: { Image(systemName: "chevron.left") }.disabled(page == 0)
-                            Text("\(total == 0 ? 0 : page + 1) / \(total)").monospacedDigit()
-                            if pdfBook {
-                                Menu("Bookmarks") {
-                                    Button(pdfMarks.contains(page) ? "Remove bookmark" : "Add bookmark") {
-                                        if pdfMarks.contains(page) { pdfMarks.removeAll { $0 == page } } else { pdfMarks.append(page); pdfMarks.sort() }
-                                        UserDefaults.standard.set(pdfMarks,forKey:"pdf.book."+entry.id.uuidString)
-                                    }
-                                    ForEach(pdfMarks,id:\.self) { index in Button("Page \(index+1)") { if let p=pdf.document?.page(at:index){ pdf.go(to:p) } } }
-                                }
+                        } else if !pdfBook { toolRow }
+                        Divider()
+                        PDFSurface(view:pdf).overlay(alignment:.bottom) {
+                            if !locked && total > 0 {
+                                HStack(spacing:12) {
+                                    Button { pdf.goToPreviousPage(nil) } label:{ Image(systemName:"chevron.left").frame(width:32,height:36) }.disabled(page<=0).accessibilityLabel("Previous page")
+                                    Text("\(page+1) / \(total)").font(.caption.bold()).monospacedDigit()
+                                    Button { pdf.goToNextPage(nil) } label:{ Image(systemName:"chevron.right").frame(width:32,height:36) }.disabled(page+1>=total).accessibilityLabel("Next page")
+                                }.padding(.horizontal,6).background(.regularMaterial,in:Capsule()).shadow(color:.black.opacity(0.14),radius:3,y:2).padding(.bottom,8)
                             }
-                            Button { pdf.goToNextPage(nil) } label: { Image(systemName: "chevron.right") }.disabled(page + 1 >= total)
-                        }.padding(6)
+                        }
                     }.onAppear {
                         guard pdf.document == nil else { return }
                         pdfBook = startsInBookMode
@@ -93,45 +93,9 @@ struct Reader: View {
                     OfficeReader(displayName:entry.name,url: library.url(entry), format: ["xlsx":"excel","docx":"word"][entry.ext] ?? entry.ext)
                 } else { Preview(url: library.url(entry)) }
             }
-            .navigationTitle(entry.name).navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        if ["txt","epub"].contains(entry.ext) { Button("Book mode") { book = true } }
-                        if entry.ext == "pdf", !locked {
-                            Button(pdfBook ? "Document view" : "Book mode") {
-                                pdfBook.toggle()
-                                pdfMarks=UserDefaults.standard.array(forKey:"pdf.book."+entry.id.uuidString) as? [Int] ?? []
-                            }
-                        }
-                        Button("Share file") {
-                            do {
-                                let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-                                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                                let dest = dir.appending(path: (entry.name as NSString).lastPathComponent)
-                                try FileManager.default.copyItem(at: library.url(entry), to: dest)
-                                share = dest
-                            } catch { problem = error.localizedDescription }
-                        }
-                        Button("Save to Library") { library.edit(entry.id) { $0.saved = true } }
-                        if entry.ext == "pdf", !locked {
-                            Button("Sign PDF") { markRequest = MarkRequest(entry:entry,mode:.sign,page:page) }
-                            Button("Stamp PDF") { markRequest = MarkRequest(entry:entry,mode:.stamp,page:page) }
-                            Button("Find") { finding.toggle() }
-                            Button("Single page / Continuous scroll") {
-                                pdf.displayMode = pdf.displayMode == .singlePage ? .singlePageContinuous : .singlePage
-                            }
-                            Button("Print") {
-                                let control = UIPrintInteractionController.shared
-                                control.printingItem = library.url(entry)
-                                control.present(animated: true)
-                            }
-                        }
-                    } label: { Image(systemName: "ellipsis.circle") }
-                }
-            }
         }
+        .overlay { readerDialog }
+        .fullScreenCover(item:$editor) { PageOrganizer(request:$0) }
         .safeAreaInset(edge:.bottom,spacing:0) { if !store.active { ReaderAdSlot() } }
         .fullScreenCover(isPresented:$book) { BookReader(entry:entry,url:library.url(entry)) }
         .fullScreenCover(item:$markRequest) { MarkPDF(request:$0) }
@@ -141,6 +105,105 @@ struct Reader: View {
         .alert("W Reader", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK") {}
         } message: { Text(problem ?? "") }
+    }
+
+    private var header: some View {
+        HStack(spacing:8) {
+            Button { dismiss() } label:{ Image(systemName:"arrow.left").frame(width:34,height:44) }.accessibilityLabel("Back")
+            VStack(alignment:.leading,spacing:2) {
+                Text(entry.name).font(.subheadline.bold()).lineLimit(1).truncationMode(.middle)
+                Text(isPDF ? "\(total == 0 ? 0 : page+1) / \(total)" + (pdfBook ? " · Book mode" : "") : entry.ext.uppercased() + " · Offline viewing").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength:0)
+            if isPDF && !locked {
+                Button {
+                    if pdfBook { toggleBookmark() } else { library.edit(entry.id) { $0.favorite.toggle(); if $0.favorite { $0.saved=true } } }
+                } label:{Image(systemName:pdfBook ? (pdfMarks.contains(page) ? "bookmark.fill":"bookmark") : (currentEntry.favorite ? "star.fill":"star"))}
+                .accessibilityLabel(pdfBook ? "Bookmark page":"Favorite")
+            }
+            Menu {
+                if isPDF && !locked {
+                    if pdfBook { Button("Bookmarks") { panel="Bookmarks" } }
+                    Button(pdfBook ? "Document view" : "Book mode") { pdfBook.toggle(); loadMarks() }
+                    Button(pdf.displayMode == .singlePage ? "Continuous scroll":"Single page") {
+                        pdf.displayMode = pdf.displayMode == .singlePage ? .singlePageContinuous : .singlePage
+                    }
+                }
+                if ["txt","epub"].contains(entry.ext) { Button("Book mode") { book=true } }
+                if !currentEntry.saved { Button("Save to Library",systemImage:"arrow.down.to.line") { library.edit(entry.id){ $0.saved=true } } }
+                Button("Share file",systemImage:"square.and.arrow.up") { shareFile() }
+                if isPDF && !locked {
+                    Button("Sign PDF",systemImage:"signature") { openMark(.sign) }
+                    Button("Share with password",systemImage:"lock") { panel="Share with password" }
+                }
+            } label:{ Image(systemName:"square.and.arrow.up").frame(width:32,height:40) }.accessibilityLabel("Share options")
+            if isPDF && !locked {
+                Button { let control=UIPrintInteractionController.shared; control.printingItem=library.url(entry); control.present(animated:true) } label:{Image(systemName:"printer").frame(width:32,height:40)}.accessibilityLabel("Print")
+            }
+        }.padding(.horizontal,8)
+    }
+    private var toolRow: some View {
+        HStack {
+            Button { panel="Pages" } label:{Label("Pages",systemImage:"square.grid.2x2")}
+            Spacer()
+            Button { panel="Find in document" } label:{Label("Find",systemImage:"magnifyingglass")}
+            Spacer()
+            Button("Go to") { pageNumber=String(page+1);panel="Go to page" }
+            Spacer()
+            Menu {
+                Button("Organize pages",systemImage:"rectangle.3.group") { editor=LibraryPDFTask(entry:entry,action:.organize) }
+                Button("Sign PDF",systemImage:"signature") { openMark(.sign) }
+                Button("Stamp PDF",systemImage:"seal") { openMark(.stamp) }
+            } label:{Label("Tools",systemImage:"wrench")}
+        }.font(.subheadline.weight(.semibold)).padding(.horizontal,14).frame(minHeight:38)
+    }
+    private func openMark(_ mode:MarkMode) { markRequest=MarkRequest(entry:entry,mode:mode,page:page) }
+    private func loadMarks() { pdfMarks=UserDefaults.standard.array(forKey:"pdf.book."+entry.id.uuidString) as? [Int] ?? [] }
+    private func toggleBookmark() {
+        if pdfMarks.contains(page) { pdfMarks.removeAll { $0==page } } else { pdfMarks.append(page);pdfMarks.sort() }
+        UserDefaults.standard.set(pdfMarks,forKey:"pdf.book."+entry.id.uuidString)
+    }
+    private func go(_ index:Int) { if let target=pdf.document?.page(at:index) { pdf.go(to:target) }; panel=nil }
+    private func shareFile() {
+        do {
+            let dir=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+            let dest=dir.appending(path:(entry.name as NSString).lastPathComponent)
+            try FileManager.default.copyItem(at:library.url(entry),to:dest); share=dest
+        } catch { problem=error.localizedDescription }
+    }
+    @ViewBuilder private var readerDialog: some View {
+        if let panel {
+            if panel == "Share with password" {
+                PDFPasswordForm(cancel:{self.panel=nil}) { password in
+                    do { share=try PDFSharing.export(library.url(entry),name:(entry.name as NSString).deletingPathExtension+"_protected.pdf",password:password);self.panel=nil }
+                    catch { problem=error.localizedDescription }
+                }
+            } else {
+                BrandDialog(title:panel,cancel:{self.panel=nil}) {
+                    switch panel {
+                    case "Pages":
+                        ScrollView { LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:3)) {
+                            ForEach(0..<total,id:\.self) { index in
+                                if let p=pdf.document?.page(at:index) { PageTile(item:EditorPage(page:p),number:index+1,selected:page==index) { go(index) } }
+                            }
+                        } }.frame(height:310)
+                    case "Bookmarks":
+                        if pdfMarks.isEmpty { Text("Tap the bookmark icon to save your place.").font(.footnote) }
+                        ForEach(pdfMarks,id:\.self) { i in Button("Page \(i+1)") { go(i) } }
+                    case "Go to page":
+                        OutlinedDocumentField(title:"Page (1–\(total))",symbol:"doc") { TextField("Page number",text:$pageNumber).keyboardType(.numberPad) }
+                    default:
+                        TextField("Search text",text:$query).textFieldStyle(.roundedBorder).onSubmit { self.panel=nil; find() }
+                    }
+                    HStack {
+                        Spacer();Button("Close"){self.panel=nil}
+                        if panel=="Go to page" { Button("Go") { if let n=Int(pageNumber) { go(n-1) } }.disabled((Int(pageNumber) ?? 0)<1 || (Int(pageNumber) ?? 0)>total) }
+                        if panel=="Find in document" { Button("Find") { self.panel=nil; find() }.disabled(query.isEmpty) }
+                    }
+                }
+            }
+        }
     }
 
     func setupPages() {

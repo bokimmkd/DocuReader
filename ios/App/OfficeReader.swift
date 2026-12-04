@@ -17,20 +17,19 @@ struct OfficeReader: View {
     @State private var web: WKWebView?
     @State private var search = ""
     @State private var problem: String?
+    @State private var searchOpen=false
+    @State private var percent=100
     var body: some View {
         VStack(spacing: 4) {
             HStack {
                 if office {
-                Button("Fit") { web?.evaluateJavaScript("fitOfficePage()") }
-                Button { web?.evaluateJavaScript("changeOfficeZoom(-0.2)") } label: { Image(systemName:"minus.magnifyingglass") }
-                Button { web?.evaluateJavaScript("changeOfficeZoom(0.2)") } label: { Image(systemName:"plus.magnifyingglass") }
+                    Button { zoom(-0.1) } label:{ Image(systemName:"minus.magnifyingglass") }.accessibilityLabel("Zoom out")
+                    Text("\(percent)%").font(.caption).monospacedDigit()
+                    Button { zoom(0.1) } label:{ Image(systemName:"plus.magnifyingglass") }.accessibilityLabel("Zoom in")
+                    Button { web?.evaluateJavaScript("fitOfficePage()"); updatePercent() } label:{Label("Fit",systemImage:"arrow.left.and.right")}
                 }
-                TextField("Find",text:$search).textFieldStyle(.roundedBorder).onSubmit {
-                    guard !search.isEmpty else { return }
-                    web?.find(search,configuration:WKFindConfiguration()) { result in
-                        if !result.matchFound { problem = "No matches found." }
-                    }
-                }
+                Spacer()
+                Button { searchOpen=true } label:{Image(systemName:"magnifyingglass")}.accessibilityLabel("Find")
                 Button {
                     guard let web else { return }
                     web.evaluateJavaScript(office ? "prepareOfficePrint(" + (excel ? "true" : "false") + ")" : "document.querySelector('#loading') ? 'Wait for document loading to finish.' : null") { value,error in
@@ -46,11 +45,19 @@ struct OfficeReader: View {
                 Button { landscape = excel || ["csv","pptx"].contains(format); exportName=(displayName as NSString).deletingPathExtension;exportOptions=true } label:{Image(systemName:"doc.badge.arrow.up")}
             }.padding(.horizontal)
             OfficeSurface(url:url,format:format,created:{ web = $0 })
-        }.sheet(isPresented:$exportOptions){
-            NavigationStack { Form {
-                TextField("File name",text:$exportName)
+        }.overlay {
+            if searchOpen {
+                BrandDialog(title:"Find in document",cancel:{searchOpen=false}) {
+                    OutlinedDocumentField(title:"Search text or cell values",symbol:"magnifyingglass"){TextField("Search",text:$search)}
+                    HStack {Spacer();Button("Close"){searchOpen=false};Button("Find"){
+                        searchOpen=false;web?.find(search,configuration:WKFindConfiguration()) { result in if !result.matchFound {problem="No matches found."} }
+                    }.disabled(search.isEmpty)}
+                }
+            } else if exportOptions {
+                BrandDialog(title:"Convert to PDF",cancel:{exportOptions=false}) {
+                OutlinedDocumentField(title:"File name",symbol:"doc"){TextField("File name",text:$exportName)}
                 Picker("Orientation",selection:$landscape){ Text("Portrait").tag(false);Text("Landscape").tag(true) }
-                Button("Save PDF") {
+                HStack { Spacer();Button("Cancel"){exportOptions=false};Button("Save PDF") {
                     Task { @MainActor in
                         do {
                             guard let web else {throw CocoaError(.fileReadUnknown)}
@@ -61,7 +68,9 @@ struct OfficeReader: View {
                         } catch { problem=error.localizedDescription; exportOptions=false }
                     }
                 }.disabled(exportName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-            }.navigationTitle("Convert to PDF").toolbar {Button("Cancel"){exportOptions=false}} }
+                }
+                }
+            }
         }.onChange(of:exportOptions){ showing in if !showing && output != nil { destination=true } }
         .fileExporter(isPresented:$destination,document:output,contentType:.pdf,defaultFilename:exportName){ result in
             defer { output=nil }
@@ -74,6 +83,9 @@ struct OfficeReader: View {
             Button("OK") {}
         } message:{ Text(problem ?? "") }
     }
+    private func zoom(_ amount:Double) { web?.evaluateJavaScript("changeOfficeZoom("+String(amount)+")") { _,_ in updatePercent() } }
+    private func updatePercent(){ web?.evaluateJavaScript("window.getOfficeZoom && window.getOfficeZoom()") { value,_ in if let n=value as? NSNumber {percent=Int((n.doubleValue*100).rounded())} } }
+
 }
 
 struct OfficeSurface: UIViewRepresentable {
@@ -120,3 +132,4 @@ struct OfficeSurface: UIViewRepresentable {
     }
     func updateUIView(_ uiView:WKWebView,context:Context) {}
 }
+

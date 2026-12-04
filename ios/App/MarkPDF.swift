@@ -20,7 +20,11 @@ struct MarkPDF: View {
     @State private var imagePicker = false
     @State private var reuse = false
     @State private var hasSavedSignature = false
-    @State private var stamp = "CONFIDENTIAL"
+    @State private var stamp = "COPY"
+    @State private var filename = ""
+    @State private var staged: PDFDocument?
+    @State private var preview: UIImage?
+    private let presets = ["CONFIDENTIAL","COPY","PAID","APPROVED","DRAFT","VOID","RECEIVED"]
     @State private var addDate = false
     @State private var allPages = false
     @State private var tint = "Red"
@@ -31,6 +35,36 @@ struct MarkPDF: View {
     private var signatureURL: URL { URL.applicationSupportDirectory.appending(path:"WReader/private-signature.png") }
 
     var body: some View {
+        Group {
+            if request.mode == .stamp { stampForm }
+            else { signatureView }
+        }.presentationBackground(request.mode == .stamp ? Color.clear : Color(uiColor:.systemBackground))
+        .task {
+            hasSavedSignature=FileManager.default.fileExists(atPath:signatureURL.path)
+            doc=PDFDocument(url:cabinet.url(request.entry)); page=min(max(0,request.page),max(0,(doc?.pageCount ?? 1)-1))
+            if request.mode == .stamp {
+                filename = (request.entry.name as NSString).deletingPathExtension + "_stamped.pdf"
+                allPages = true; place = "Diagonal"
+            }
+            if doc == nil || doc?.isEncrypted == true { error="Open an unprotected PDF to edit it." }
+        }.fileImporter(isPresented:$imagePicker,allowedContentTypes:[.png,.jpeg]) { response in
+            do {
+                let url=try response.get(), access=url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                guard let sz=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize, sz<=16*1024*1024,
+                      let src=CGImageSourceCreateWithURL(url as CFURL,nil),
+                      let info=CGImageSourceCopyPropertiesAtIndex(src,0,nil) as? [CFString:Any],
+                      let w=info[kCGImagePropertyPixelWidth] as? Int, let h=info[kCGImagePropertyPixelHeight] as? Int,
+                      w>0,h>0,w<=4096,h<=4096,w*h<=8000000, let img=UIImage(contentsOfFile:url.path) else {
+                    error="Select a PNG or JPG under 16 MB, 4096 pixels per side and 8 megapixels."; return
+                }
+                setMark(img)
+            } catch { if (error as NSError).code != NSUserCancelledError { self.error=error.localizedDescription } }
+        }.fullScreenCover(item:$result){ Reader(entry:$0) }
+        .alert("W Reader",isPresented:Binding(get:{error != nil},set:{if !$0 {error=nil}})){Button("OK") {}} message:{ Text(error ?? "") }
+    }
+
+    private var signatureView: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing:14) {
@@ -77,15 +111,6 @@ struct MarkPDF: View {
                             Text("Saved only on this device. You can delete it at any time.").font(.footnote).foregroundStyle(.secondary)
                         }.frame(maxWidth:.infinity,alignment:.leading)
                     } else {
-                        if request.mode == .stamp {
-                            Picker("Preset",selection:$stamp) { ForEach(["CONFIDENTIAL","COPY","PAID","APPROVED","DRAFT","VOID","RECEIVED",stamp].reduce(into:[String]()){ if !$0.contains($1) { $0.append($1) } },id:\.self){ Text($0) } }
-                            TextField("Stamp text",text:$stamp).textFieldStyle(.roundedBorder).onChange(of:stamp){ stamp=String($0.prefix(64)) }
-                            Picker("Color",selection:$tint){ ForEach(["Red","Blue","Teal","Green","Purple","Orange","Charcoal"],id:\.self){Text($0)} }
-                            Picker("Position",selection:$place){ForEach(["Center","Top","Bottom","Left","Right","Diagonal"],id:\.self){Text($0)}}.onChange(of:place){ value in
-                                location=CGPoint(x:value=="Left" ? 0.25:value=="Right" ? 0.75:0.5,y:value=="Top" ? 0.15:value=="Bottom" ? 0.85:0.5)
-                            }
-                            Toggle("Include date",isOn:$addDate); Toggle("All pages",isOn:$allPages)
-                        }
                         if let pdfPage=doc?.page(at:page), let overlay=currentImage() {
                             let size=visualSize(pdfPage)
                             GeometryReader { geo in
@@ -117,25 +142,7 @@ struct MarkPDF: View {
                     }.padding(.horizontal).padding(.vertical,8).background(Color(uiColor:.systemBackground))
                 }
             }
-        }.task {
-            hasSavedSignature=FileManager.default.fileExists(atPath:signatureURL.path)
-            doc=PDFDocument(url:cabinet.url(request.entry)); page=min(max(0,request.page),max(0,(doc?.pageCount ?? 1)-1))
-            if doc == nil || doc?.isEncrypted == true { error="Open an unprotected PDF to edit it." }
-        }.fileImporter(isPresented:$imagePicker,allowedContentTypes:[.png,.jpeg]) { response in
-            do {
-                let url=try response.get(), access=url.startAccessingSecurityScopedResource()
-                defer { if access { url.stopAccessingSecurityScopedResource() } }
-                guard let sz=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize, sz<=16*1024*1024,
-                      let src=CGImageSourceCreateWithURL(url as CFURL,nil),
-                      let info=CGImageSourceCopyPropertiesAtIndex(src,0,nil) as? [CFString:Any],
-                      let w=info[kCGImagePropertyPixelWidth] as? Int, let h=info[kCGImagePropertyPixelHeight] as? Int,
-                      w>0,h>0,w<=4096,h<=4096,w*h<=8000000, let img=UIImage(contentsOfFile:url.path) else {
-                    error="Select a PNG or JPG under 16 MB, 4096 pixels per side and 8 megapixels."; return
-                }
-                setMark(img)
-            } catch { if (error as NSError).code != NSUserCancelledError { self.error=error.localizedDescription } }
-        }.fullScreenCover(item:$result){ Reader(entry:$0) }
-        .alert("W Reader",isPresented:Binding(get:{error != nil},set:{if !$0 {error=nil}})){Button("OK") {}} message:{ Text(error ?? "") }
+        }
     }
     func makePath(_ size:CGSize)->Path {
         var p=Path()
@@ -181,9 +188,15 @@ struct MarkPDF: View {
         return p.rotation%180==0 ? s : CGSize(width:s.height,height:s.width)
     }
     func export() {
-        guard let doc,!doc.isEncrypted,let overlay=currentImage(),let original=doc.dataRepresentation(),let output=PDFDocument(data:original) else { error="An unlocked PDF and a visible mark are required.";return }
+        guard let output = makeOutput() else { return }
+        do {
+            result = try storePDF(output, name:(request.entry.name as NSString).deletingPathExtension + " signed.pdf", in:cabinet)
+        } catch { self.error = error.localizedDescription }
+    }
+    private func makeOutput() -> PDFDocument? {
+        guard let doc,!doc.isEncrypted,let overlay=currentImage(),let original=doc.dataRepresentation(),let output=PDFDocument(data:original) else { error="An unlocked PDF and a visible mark are required."; return nil }
         for i in 0..<doc.pageCount where i == page || allPages {
-            guard let p=doc.page(at:i),let cg=p.pageRef else {error="Unable to read PDF page.";return}
+            guard let p=doc.page(at:i),let cg=p.pageRef else {error="Unable to read PDF page.";return nil}
             let size=visualSize(p), bounds=CGRect(origin:.zero,size:size)
             let data=UIGraphicsPDFRenderer(bounds:bounds).pdfData { renderer in
                 renderer.beginPage()
@@ -197,18 +210,57 @@ struct MarkPDF: View {
                 overlay.draw(in:CGRect(x:-rect.width/2,y:-rect.height/2,width:rect.width,height:rect.height))
                 ctx.restoreGState()
             }
-            guard let replacement=PDFDocument(data:data)?.page(at:0) else {error="Unable to write PDF page.";return}
+            guard let replacement=PDFDocument(data:data)?.page(at:0) else {error="Unable to write PDF page.";return nil}
             output.removePage(at:i);output.insert(replacement,at:i)
         }
-        let dir=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
-        defer {try? FileManager.default.removeItem(at:dir)}
-        do {
-            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
-            let stem=(request.entry.name as NSString).deletingPathExtension
-            let url=dir.appending(path:stem+(request.mode == .sign ? " signed.pdf":" stamped.pdf"))
-            guard output.write(to:url) else {throw CocoaError(.fileWriteUnknown)}
-            result=try cabinet.receive(url,save:true)
-        } catch {self.error=error.localizedDescription}
+        return output
+    }
+
+    private func invalidatePreview() { staged = nil; preview = nil }
+    private func picker(_ title:String,_ icon:String, value:String, choices:[String], change:@escaping (String)->Void) -> some View {
+        OutlinedDocumentField(title:title,symbol:icon) {
+            Menu {
+                ForEach(choices,id:\.self) { option in Button(option) { change(option); invalidatePreview() } }
+            } label: {
+                HStack {
+                    if title == "Color" { Circle().fill(Color(uiColor:colors[value] ?? .systemRed)).frame(width:15,height:15) }
+                    Text(value); Spacer(); Image(systemName:"chevron.down").font(.caption)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel(title + ", " + value)
+        }
+    }
+    private var stampForm: some View {
+        BrandDialog(title:"Stamp PDF", cancel:{ dismiss() }) {
+            Text("Saves a new copy. Original unchanged.").font(.footnote).foregroundStyle(.secondary)
+            picker("Stamp type","pencil",value:presets.contains(stamp) ? stamp : "Custom text", choices:presets + ["Custom text"]) { stamp = $0 == "Custom text" ? "" : $0 }
+            OutlinedDocumentField(title:"Stamp text", symbol:"pencil") {
+                TextField("Stamp text",text:$stamp).onChange(of:stamp) { stamp = String($0.prefix(64)); invalidatePreview() }
+            }
+            picker("Color","paintpalette",value:tint, choices:["Red","Blue","Teal","Green","Purple","Orange","Charcoal"]) { tint = $0 }
+            picker("Position","arrow.up.and.down.and.arrow.left.and.right",value:place,choices:["Center","Top","Bottom","Left","Right","Diagonal"]) { value in
+                place = value
+                location = CGPoint(x:value == "Left" ? 0.25 : value == "Right" ? 0.75 : 0.5,y:value == "Top" ? 0.15 : value == "Bottom" ? 0.85 : 0.5)
+            }
+            HStack {
+                FormatChip(title:"Page \(page+1)",selected:!allPages) { allPages=false; invalidatePreview() }
+                FormatChip(title:"All pages",selected:allPages) { allPages=true; invalidatePreview() }
+            }
+            Button { addDate.toggle(); invalidatePreview() } label: { Label("Include date",systemImage:addDate ? "checkmark.square.fill" : "square") }.buttonStyle(.plain)
+            OutlinedDocumentField(title:"New PDF name",symbol:"doc.richtext") { TextField("New PDF name",text:$filename) }
+            if let preview { Image(uiImage:preview).resizable().scaledToFit().frame(maxWidth:.infinity).frame(height:170).accessibilityLabel("Stamp preview") }
+            Button {
+                if let output = makeOutput(), let previewPage = output.page(at:page) {
+                    preview = previewPage.thumbnail(of:CGSize(width:480,height:620),for:.cropBox); staged = output
+                }
+            } label:{Label("Preview",systemImage:"eye")}.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                .disabled(stamp.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || doc == nil)
+            HStack { Spacer(); Button("Cancel") { dismiss() }
+                Button {
+                    guard let staged else { return }
+                    do { result = try storePDF(staged,name:filename,in:cabinet) } catch { self.error=error.localizedDescription }
+                } label:{Label("Save copy",systemImage:"square.and.arrow.down")}.buttonStyle(.borderedProminent)
+                    .disabled(staged == nil || !validPDFName(filename))
+            }
+        }
     }
 }
-

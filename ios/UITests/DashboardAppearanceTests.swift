@@ -21,8 +21,25 @@ final class DashboardAppearanceTests: XCTestCase {
         }
         capture("PDF-submenu")
         app.buttons["Extract pages"].tap()
-        XCTAssertTrue(app.buttons["Extract selected pages"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.buttons["Keep pages"].waitForExistence(timeout:8))
+        capture("Extract-dialog")
+        app.textFields["e.g. 2, 5, 10-12"].tap()
+        app.textFields["e.g. 2, 5, 10-12"].typeText("3,1")
+        app.buttons["Keep pages"].tap()
+        XCTAssertTrue(app.buttons["Page 2"].waitForExistence(timeout:8))
+        XCTAssertFalse(app.buttons["Page 3"].exists)
+        for title in ["Add","Extract","Left","Right","Delete","Rotate","Save new PDF","Tools"] { XCTAssertTrue(app.buttons[title].exists,title) }
+        capture("Organizer")
+        app.buttons["Page 2"].tap();app.buttons["Left"].tap();app.buttons["Rotate"].tap()
+        XCTAssertFalse(app.buttons["Left"].isEnabled)
         app.buttons["Close"].tap()
+        actions.tap();app.buttons["PDF tools"].tap();app.buttons["Stamp PDF"].tap()
+        XCTAssertTrue(app.buttons["Preview"].waitForExistence(timeout:8))
+        XCTAssertFalse(app.buttons["Save copy"].isEnabled)
+        capture("Stamp-form")
+        app.buttons["Preview"].tap()
+        XCTAssertTrue(app.buttons["Save copy"].isEnabled)
+        app.buttons["Cancel"].tap()
         actions.tap(); app.buttons["Rename"].tap()
         XCTAssertTrue(app.textFields["File name"].waitForExistence(timeout:8))
         capture("Edit-document")
@@ -53,3 +70,4 @@ final class DashboardAppearanceTests: XCTestCase {
         }
     }
 }
+

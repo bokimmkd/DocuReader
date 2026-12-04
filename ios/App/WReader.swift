@@ -47,13 +47,12 @@ struct Dashboard: View {
     @State private var pdfSubmenu = false
     @State private var pdfTask: LibraryPDFTask?
     @State private var locating: Entry?
-    @State private var sharePassword = ""
+    @State private var bulkValue = ""
+    @State private var deletingCategory = ""
     @State private var shareURL: URL?
     @State private var mark: MarkRequest?
     @Environment(\.colorScheme) var scheme
     static let types = ["PDF","DOCX","XLSX","TXT","CSV","PPTX","EPUB","RTF","ODT","Images"]
-    let titles = ["Home","Library","Tools","Settings"]
-    let symbols = ["house","folder","wrench","gearshape"]
     var tintPanel: Color { scheme == .dark ? Color(red:0.12,green:0.16,blue:0.21) : Color(red:0.90,green:0.94,blue:0.97) }
     var collections: [String] { Array(Set(customCategories.components(separatedBy:"\n") + cabinet.entries.map(\.category))).filter { !$0.isEmpty && $0 != "Uncategorized" }.sorted() }
     func tags(_ text:String) -> [String] { text.split(separator:",").map { $0.trimmingCharacters(in:.whitespaces) }.filter { !$0.isEmpty } }
@@ -62,7 +61,8 @@ struct Dashboard: View {
             let type = format == "All" || (format == "Favorites" && e.favorite) || (format == "Images" && ["jpg","jpeg","png","webp"].contains(e.ext)) || e.ext.uppercased() == format
             return type && (category == "All categories" || e.category == category) && (tag == "All tags" || tags(e.tags).contains(tag)) && (search.isEmpty || [e.name,e.category,e.tags].joined(separator:" ").localizedCaseInsensitiveContains(search))
         }
-        if sort == "Name" { entries.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
+        if sort == "Type" { entries.sort { ($0.ext,$0.name) < ($1.ext,$1.name) } }
+        else if sort == "Name" { entries.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
         else { entries.sort { ($0.recent ?? .distantPast) > ($1.recent ?? .distantPast) } }
         return entries
     }
@@ -81,20 +81,12 @@ struct Dashboard: View {
                     switch tab {
                     case 0: ScrollView { home }
                     case 1: library
-                    case 2: PDFToolsView { pick(save:false) }
+                    case 2: PDFToolsView(convert:{ pick(save:false) }, edit:{ pdfTask = $0 }, mark:{ mark = $0 })
                     default: ScrollView { settings }
                     }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
                 if !store.active && tab != 1 { ReaderAdSlot() }
-                HStack(spacing:0) {
-                    ForEach(titles.indices,id:\.self) { i in
-                        Button { tab=i } label: {
-                            VStack(spacing:3) { Image(systemName:symbols[i]).font(.system(size:20,weight:i == tab ? .semibold : .regular)); Text(titles[i]).font(.footnote.weight(i == tab ? .semibold : .regular)) }
-                                .foregroundStyle(i == tab ? Color.blue : Color.secondary)
-                                .frame(maxWidth:.infinity,minHeight:54).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(i == tab ? .isSelected : [])
-                    }
-                }.background(tintPanel,in:RoundedRectangle(cornerRadius:16))
+                ReaderTabBar(tab:tab, choose:{ tab=$0 })
             }.padding(.horizontal,14)
             .overlayPreferenceValue(DocumentMenuAnchor.self) { anchors in
                 if let entry = menuDocument, let anchor = anchors[entry.id] {
@@ -122,7 +114,6 @@ struct Dashboard: View {
             }
             #endif
             cabinet.cleanRecent(days:days); await store.start(); if !store.active { ReaderAds.shared.prepare() } }
-        .onChange(of: panel) { if $0 != "Share with password" { sharePassword="" } }
         .onChange(of: days) { cabinet.cleanRecent(days:$0) }
         .onChange(of: phase) { if $0 == .active { cabinet.cleanRecent(days:days) } }
         .fileImporter(isPresented:$picking,allowedContentTypes:locating.flatMap { UTType(filenameExtension:$0.ext) }.map { [$0] } ?? Cabinet.types) { result in
@@ -141,25 +132,23 @@ struct Dashboard: View {
                     helpScreen(panel)
                         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
                         .accessibilityAddTraits(.isModal)
+                } else if panel == "Share with password", let entry = editing {
+                    PDFPasswordForm(cancel:{ self.panel=nil }) { password in
+                        do {
+                            shareURL=try PDFSharing.export(cabinet.url(entry),name:(entry.name as NSString).deletingPathExtension+"_protected.pdf",password:password)
+                            self.panel=nil
+                        } catch { cabinet.error=error.localizedDescription }
+                    }
                 } else {
-                    GeometryReader { geometry in
-                        ZStack {
-                            Color.black.opacity(0.45).ignoresSafeArea().onTapGesture { self.panel = nil }
-                            ViewThatFits(in: .vertical) {
-                                panelDetails.fixedSize(horizontal: false, vertical: true)
-                                ScrollView { panelDetails }
-                            }
-                            .frame(maxWidth: 420)
-                            .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 20))
-                            .padding(.horizontal, 24)
-                            .padding(.vertical, 12)
-                        }.frame(width: geometry.size.width, height: geometry.size.height)
-                    }.accessibilityAddTraits(.isModal)
+                    BrandDialog(title:panel,cancel:{ self.panel=nil }) { panelDetails }
+
                 }
             }
         }
         .sheet(isPresented:Binding(get:{ shareURL != nil },set:{ if !$0 { shareURL=nil } })) { if let shareURL { ShareFile(url:shareURL) } }
-        .fullScreenCover(item:$pdfTask) { task in PDFToolsView(request:task) }
+        .fullScreenCover(item:$pdfTask) { task in
+            PageOrganizer(request:task, chooseTab:{ next in tab=next; pdfTask=nil })
+        }
         .fullScreenCover(item:$mark) { MarkPDF(request:$0) }
         .fullScreenCover(item:$opened,onDismiss:{pdfBookID=nil}) { Reader(entry:$0, startsInBookMode:pdfBookID == $0.id) }
         .fullScreenCover(item:$readingBook) { BookReader(entry:$0,url:cabinet.url($0)) }
@@ -184,7 +173,7 @@ struct Dashboard: View {
     }
     func section(_ title:String,_ entries:[Entry]) -> some View {
         VStack(spacing:0){
-            HStack { Text(title).font(.headline); Spacer(); if !entries.isEmpty { Button("See all"){ openList(title == "Recent" ? "Recent":"Saved",title == "Recent" ? "All":"Favorites") }.font(.subheadline) } }.padding(.vertical,7)
+            HStack { Text(title).font(.headline); Spacer(); Button("See all"){ openList(title == "Recent" ? "Recent":"Saved",title == "Recent" ? "All":"Favorites") }.font(.subheadline) }.padding(.vertical,7)
             if entries.isEmpty { Text(title == "Recent" ? "No recent documents":"No favorites yet").font(.footnote).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading) }
             ForEach(entries) { e in row(e,library:false); Divider() }
         }
@@ -210,15 +199,59 @@ struct Dashboard: View {
             HStack {
                 filterMenu($category,options:["All categories","Uncategorized"]+collections,icon:"folder");Spacer()
                 filterMenu($tag,options:["All tags"]+Set(cabinet.entries.flatMap{tags($0.tags)}).sorted(),icon:"tag");Spacer()
-                filterMenu($sort,options:["Recent","Name"],icon:"line.3.horizontal.decrease")
+                filterMenu($sort,options:["Recent","Name","Type"],icon:"line.3.horizontal.decrease")
             }.font(.caption).padding(.vertical,4)
-            if selecting { HStack {Text("\(selection.count) selected"); Spacer();Button("Done"){ selecting=false;selection=[] } } }
-            ScrollView { LazyVStack(spacing:0){ if shown.isEmpty { Text("No documents").foregroundStyle(.secondary).padding(12) }
+            if selecting { selectionBar }
+            Divider()
+            if shown.isEmpty {
+                VStack(spacing:4) {
+                    Image(systemName:"folder").font(.title2)
+                    Text(cabinet.entries.isEmpty ? "No documents yet" : "No matching documents")
+                    Text("Add documents, books or images.").font(.caption)
+                }.foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
+            }
+            ScrollView { LazyVStack(spacing:0){
                 ForEach(Array(shown.enumerated()),id:\.element.id){ idx,e in row(e,library:true); Divider()
                     if !store.active && !selecting && idx >= 4 && (idx-4)%10 == 0 { ReaderAdSlot(inline:true) }
                 }
             } }
         }
+    }
+    private var selectionBar: some View {
+        VStack(spacing:0) {
+            HStack {
+                Text("\(selection.count) selected");Spacer()
+                Button("All shown (\(shown.count))"){selection=Set(shown.map(\.id))}
+                Button {selection=[];selecting=false} label:{Image(systemName:"xmark").frame(width:34,height:36)}.accessibilityLabel("Cancel selection")
+            }.font(.footnote)
+            HStack {
+                ForEach(["Category","Add tags","Remove tags","Remove from Library"],id:\.self) { title in
+                    Button { bulkValue=""; editing=nil; panel=title } label:{
+                        Image(systemName:["Category":"folder","Add tags":"tag","Remove tags":"tag.slash"][title] ?? "trash")
+                            .foregroundStyle(title=="Remove from Library" ? Color.red:.blue).frame(maxWidth:.infinity,minHeight:36)
+                    }.accessibilityLabel(title)
+                }
+            }.disabled(selection.isEmpty)
+        }
+    }
+    private func applySelection() {
+        let ids=selecting ? selection : Set([editing?.id].compactMap{$0})
+        let value=bulkValue.trimmingCharacters(in:.whitespacesAndNewlines)
+        do {
+            try cabinet.commit(cabinet.entries.map { entry in
+                guard ids.contains(entry.id) else {return entry}
+                var e=entry
+                switch panel {
+                case "Category": e.category=value
+                case "Add tags": e.tags=(tags(e.tags)+tags(value)).reduce(into:[String]()){ if !$0.contains($1) { $0.append($1) } }.joined(separator:", ")
+                case "Remove tags": e.tags=tags(e.tags).filter{!tags(value).contains($0)}.joined(separator:", ")
+                case "Remove from Library": e.saved=false; e.favorite=false
+                default:break
+                }
+                return e
+            })
+            selection=[];selecting=false;panel=nil
+        } catch { cabinet.error=error.localizedDescription }
     }
     func filterMenu(_ value:Binding<String>,options:[String],icon:String) -> some View {
         Menu { Picker("",selection:value){ ForEach(options,id:\.self){Text($0).tag($0)} } } label:{Label(value.wrappedValue,systemImage:icon).lineLimit(1)}
@@ -258,7 +291,7 @@ struct Dashboard: View {
                 shareURL=output
             } catch { cabinet.error=error.localizedDescription }
         case .sign,.stamp: mark=MarkRequest(entry:e,mode:action == .sign ? .sign : .stamp,page:e.page)
-        case .protect: editing=e; sharePassword=""; panel=action.rawValue
+        case .protect: editing=e; panel=action.rawValue
         case .add,.delete,.extract,.organize: pdfTask=LibraryPDFTask(entry:e,action:action)
         case .book:
             cabinet.edit(e.id){$0.recent=Date()}
@@ -266,7 +299,7 @@ struct Dashboard: View {
         case .rename,.tags: edit(e)
         case .locate: locating=e; picking=true
         case .save: cabinet.edit(e.id){$0.saved=true}
-        case .remove: editing=e; panel=action.rawValue
+        case .remove: editing=e; selection=[]; panel=action.rawValue
         case .tools: break
         }
     }
@@ -276,7 +309,7 @@ struct Dashboard: View {
     func consume(_ url:URL,save:Bool){do{let e=try cabinet.receive(url,save:save);if !save{opened=e}}catch{cabinet.error=error.localizedDescription}}
     var settings: some View {
         VStack(alignment:.leading,spacing:3){
-            Label("Appearance",systemImage:"paintpalette").font(.headline)
+            settingsHeading("Appearance","paintpalette",.blue)
             HStack(spacing:0) {
                 ForEach(["System","Light","Dark"],id:\.self) { theme in
                     Button { appearance=theme } label: {
@@ -287,8 +320,8 @@ struct Dashboard: View {
                     if theme != "Dark" { Divider().frame(height:38) }
                 }
             }.clipShape(Capsule()).overlay(Capsule().stroke(Color.secondary))
-            Toggle(isOn:$remember){ VStack(alignment:.leading){Text("Remember reading position");Text("Continue where you stopped").font(.caption).foregroundStyle(.secondary)} }.tint(.blue)
-            Divider();Label("Ads & purchase",systemImage:"diamond.fill").font(.headline)
+            Toggle(isOn:$remember){ HStack { Image(systemName:"bookmark").foregroundStyle(.blue); VStack(alignment:.leading){Text("Remember reading position");Text("Continue where you stopped").font(.caption).foregroundStyle(.secondary)} } }.tint(.blue)
+            Divider();settingsHeading("Ads & purchase","diamond.fill",.yellow)
             HStack { VStack(alignment:.leading){Text("Ad-free Lifetime").bold();Text(store.active ? "Lifetime active":"Banner ads · No interruptions").font(.caption).foregroundStyle(.secondary)};Spacer()
                 Button(store.active ? "✓ Active" : store.product.map{"Buy · "+$0.displayPrice} ?? "Retry price"){
                     Task { if store.product == nil {await store.loadProduct()} else {await store.buy()} }
@@ -296,9 +329,9 @@ struct Dashboard: View {
             }
             action("Restore Purchase","clock.arrow.circlepath"){Task{await store.restore()}}
             if let message=store.message {Text(message).font(.caption)}
-            Divider();Label("Data & help",systemImage:"slider.horizontal.3").font(.headline)
+            Divider();settingsHeading("Data & help","slider.horizontal.3",.blue)
             action("Keep Recent files · \(days) days","clock"){daysText=String(days);panel="Keep Recent files"}
-            action("Clear Recent History","clock.arrow.circlepath"){clear=true}
+            action("Clear Recent History","clock.arrow.circlepath"){panel="Clear Recent History?"}
             Link(destination:URL(string:"https://apps.apple.com/app/id6842603360")!){actionLabel("Check for updates","arrow.down.square")}
             Link(destination:URL(string:"https://apps.apple.com/app/id6842603360?action=write-review")!){actionLabel("Rate app","star.fill")}
             ShareLink(item:URL(string:"https://apps.apple.com/app/id6842603360")!){actionLabel("Share app","square.and.arrow.up")}
@@ -308,19 +341,41 @@ struct Dashboard: View {
             Divider();Text("W Reader "+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "")+" · English").font(.caption).foregroundStyle(.secondary).frame(maxWidth:.infinity)
         }.padding(.horizontal,3)
     }
+    func settingsHeading(_ title:String,_ icon:String,_ color:Color)->some View { HStack { Image(systemName:icon).foregroundStyle(color).frame(width:22);Text(title).font(.headline) } }
     func actionLabel(_ label:String,_ icon:String)->some View { HStack {Image(systemName:icon).foregroundStyle(.blue).frame(width:22);Text(label).foregroundStyle(.primary);Spacer();Image(systemName:"chevron.right").font(.caption2).foregroundStyle(.secondary)}.frame(minHeight:34).contentShape(Rectangle()) }
     func action(_ label:String,_ icon:String,_ tap:@escaping ()->Void)->some View {Button(action:tap){actionLabel(label,icon)}.buttonStyle(.plain)}
     var panelDetails:some View {
             VStack(alignment:.leading,spacing:12){
-                HStack {Image("Header").resizable().scaledToFit().frame(width:44,height:44);VStack(alignment:.leading){Text("W Reader").font(.caption.bold()).foregroundStyle(.blue);Text(panel ?? "").font(.title3.bold())};Spacer();if panel != "Edit document" && panel != "Share with password" { Button("Close"){panel=nil} }}
                 switch panel {
                 case "Keep Recent files":
                     Text("Enter 1–30 days after the last time you open a file. Save it to Library to keep it there longer.")
-                    TextField("Days (1–30)",text:$daysText).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
-                    Button("Save"){if let n=Int(daysText),(1...30).contains(n){days=n;panel=nil}}.disabled(!(1...30).contains(Int(daysText) ?? 0))
+                    OutlinedDocumentField(title:"Days (1–30)",symbol:"clock") { TextField("Days",text:$daysText).keyboardType(.numberPad) }
+                    HStack { Spacer(); Button("Cancel"){panel=nil};Button("Save"){if let n=Int(daysText),(1...30).contains(n){days=n;panel=nil}}.disabled(!(1...30).contains(Int(daysText) ?? 0)) }
                 case "Categories":
-                    HStack {TextField("New category",text:$categoryName);Button("Add"){let c=categoryName.trimmingCharacters(in:.whitespacesAndNewlines); if !c.isEmpty && !collections.contains(c) {customCategories=(collections+[c]).joined(separator:"\n")};categoryName=""}}
-                    ForEach(collections,id:\.self){ c in HStack {Label(c,systemImage:"folder");Spacer();Button(role:.destructive){do {try cabinet.commit(cabinet.entries.map{entry in var e=entry;if e.category==c {e.category="Uncategorized"};return e});customCategories=collections.filter{$0 != c}.joined(separator:"\n");if category==c{category="All categories"}}catch{cabinet.error=error.localizedDescription}}label:{Image(systemName:"trash")}} }
+                    OutlinedDocumentField(title:"New category",symbol:"folder") {
+                        TextField("New category",text:$categoryName)
+                        Button { let c=categoryName.trimmingCharacters(in:.whitespacesAndNewlines); if !c.isEmpty && !collections.contains(c) {customCategories=(collections+[c]).joined(separator:"\n")};categoryName="" } label:{Image(systemName:"plus")}.accessibilityLabel("Add category")
+                    }
+                    ForEach(collections,id:\.self){ c in
+                        HStack { Label(c,systemImage:"folder");Spacer();Button(role:.destructive){deletingCategory=c;panel="Delete category?"} label:{Image(systemName:"trash")}.accessibilityLabel("Delete "+c) }.frame(minHeight:34)
+                    }
+                    HStack { Spacer(); Button("Done"){panel=nil} }
+                case "Delete category?":
+                    Text("Remove “"+deletingCategory+"”? Its documents become Uncategorized.")
+                    HStack { Spacer();Button("Cancel"){panel="Categories"};Button("Delete",role:.destructive){
+                        let remaining=collections.filter{$0 != deletingCategory}
+                        do { try cabinet.commit(cabinet.entries.map { item in var e=item;if e.category==deletingCategory {e.category="Uncategorized"};return e })
+                            customCategories=remaining.joined(separator:"\n");if category==deletingCategory {category="All categories"};panel="Categories"
+                        } catch {cabinet.error=error.localizedDescription}
+                    } }
+                case "Category","Add tags","Remove tags":
+                    if panel=="Category" { Menu("Choose a category") { ForEach(["Uncategorized"]+collections,id:\.self) { c in Button(c){bulkValue=c} } } }
+                    OutlinedDocumentField(title:panel ?? "",symbol:panel=="Category" ? "folder":"tag") {TextField(panel ?? "",text:$bulkValue)}
+                    Text("Apply to \(selection.count) selected document(s).").font(.caption)
+                    HStack {Spacer();Button("Cancel"){panel=nil};Button("Apply"){applySelection()}.disabled(bulkValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)}
+                case "Clear Recent History?":
+                    Text("Clear the list of recently opened documents?")
+                    HStack { Spacer(); Button("Cancel"){panel=nil};Button("Clear history",role:.destructive){cabinet.cleanRecent(days:days,clear:true);panel=nil} }
                 case "Edit document":
                     OutlinedDocumentField(title:"File name",symbol:"pencil.line") {
                         TextField("File name",text:$name).textInputAutocapitalization(.never)
@@ -343,23 +398,12 @@ struct Dashboard: View {
                         Button { if let e=editing { cabinet.edit(e.id){$0.name=name.trimmingCharacters(in:.whitespacesAndNewlines)+"."+e.ext;$0.category=editCategory;$0.tags=editTags};panel=nil } } label:{Label("Save",systemImage:"checkmark")}
                             .buttonStyle(.borderedProminent).disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || name.contains("/"))
                     }
-                case "Share with password":
-                    SecureField("Password",text:$sharePassword).textFieldStyle(.roundedBorder)
-                    HStack { Spacer(); Button("Cancel"){sharePassword="";panel=nil}
-                        Button("Share") {
-                            guard let e=editing else {return}
-                            do {
-                                let url=try PDFSharing.export(cabinet.url(e),name:e.name,password:sharePassword)
-                                sharePassword=""; panel=nil; shareURL=url
-                            } catch {cabinet.error="Unable to create a password-protected PDF."}
-                        }.buttonStyle(.borderedProminent).disabled(sharePassword.isEmpty)
-                    }
                 case "Remove from Library":
-                    Text("Remove this document from Saved and Favorites? Your original file stays in place.")
-                    Button("Remove",role:.destructive){if let e=editing{cabinet.edit(e.id){$0.saved=false;$0.favorite=false}};panel=nil}
+                    Text("Remove the selected document(s) from Saved and Favorites? The original files stay in place.")
+                    HStack { Spacer(); Button("Cancel"){panel=nil};Button("Remove",role:.destructive){applySelection()} }
                 default:EmptyView()
                 }
-            }.frame(maxWidth:.infinity,alignment:.leading).padding(20)
+            }.frame(maxWidth:.infinity,alignment:.leading)
     }
     func helpScreen(_ title: String) -> some View {
         VStack(spacing: 4) {
@@ -396,4 +440,24 @@ struct Dashboard: View {
         }.padding(.horizontal, 14).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     func info(_ title:String,_ body:String)->some View {VStack(alignment:.leading,spacing:6){Text(title).font(.headline).foregroundStyle(.blue);Text(body).font(.body)}.frame(maxWidth:.infinity,alignment:.leading).padding(12).background(tintPanel,in:RoundedRectangle(cornerRadius:10))}
+}
+
+struct ReaderTabBar: View {
+    let tab: Int
+    let choose: (Int) -> Void
+    private let titles = ["Home","Library","Tools","Settings"]
+    private let symbols = ["house","folder","wrench","gearshape"]
+    @Environment(\.colorScheme) private var scheme
+    private var background: Color { scheme == .dark ? Color(red:0.12,green:0.16,blue:0.21) : Color(red:0.90,green:0.94,blue:0.97) }
+    var body: some View {
+                HStack(spacing:0) {
+                    ForEach(titles.indices,id:\.self) { i in
+                        Button { choose(i) } label: {
+                            VStack(spacing:3) { Image(systemName:symbols[i]).font(.system(size:20,weight:i == tab ? .semibold : .regular)); Text(titles[i]).font(.footnote.weight(i == tab ? .semibold : .regular)) }
+                                .foregroundStyle(i == tab ? Color.blue : Color.secondary)
+                                .frame(maxWidth:.infinity,minHeight:54).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityAddTraits(i == tab ? .isSelected : [])
+                    }
+                }.background(background,in:RoundedRectangle(cornerRadius:16))
+    }
 }
