@@ -16,6 +16,8 @@ struct Dashboard: View {
     @EnvironmentObject var cabinet: Cabinet
     @EnvironmentObject var store: LifetimeStore
     @Environment(\.scenePhase) var phase
+    @StateObject private var updates = ReaderUpdates()
+    @Environment(\.openURL) private var openURL
     @State private var tab = 0
     @State private var picking = false
     @State private var saving = false
@@ -79,6 +81,15 @@ struct Dashboard: View {
                     }
                     Spacer()
                 }.padding(.horizontal,12).padding(.vertical,6).background(tintPanel,in:RoundedRectangle(cornerRadius:16))
+                if updates.available != nil {
+                    HStack(spacing:8) {
+                        Image(systemName:"arrow.down.square").foregroundStyle(ReaderBrand.blue)
+                        VStack(alignment:.leading, spacing:1) { Text("W Reader").font(.caption2); Text("Update available").font(.footnote.bold()) }
+                        Spacer()
+                        Button("Later") { updates.later() }
+                        Button("Update") { openURL(updates.destination) { if !$0 { cabinet.error = "Open " + updates.channel + " to update W Reader." } } }
+                    }.font(.footnote).padding(8).background(tintPanel,in:RoundedRectangle(cornerRadius:10))
+                }
                 Group {
                     switch tab {
                     case 0: ScrollView { home }
@@ -116,6 +127,16 @@ struct Dashboard: View {
             }
             #endif
             cabinet.cleanRecent(days:days); await store.start(); if !store.active { ReaderAds.shared.prepare() } }
+        .task(id:phase) {
+            if phase == .background { updates.endVisit() }
+            guard phase == .active else { return }
+            var delay = 15
+            while !Task.isCancelled {
+                _ = await updates.check()
+                do { try await Task.sleep(for:.seconds(delay)) } catch { return }
+                delay = 30
+            }
+        }
         .onChange(of: days) { cabinet.cleanRecent(days:$0) }
         .onChange(of: phase) { if $0 == .active { cabinet.cleanRecent(days:days) } }
         .fileImporter(isPresented:$picking,allowedContentTypes:locating.flatMap { UTType(filenameExtension:$0.ext) }.map { [$0] } ?? (convertNext ? Cabinet.types.filter { $0 != .pdf } : Cabinet.types)) { result in
@@ -344,7 +365,7 @@ struct Dashboard: View {
             Divider();settingsHeading("Data & help","slider.horizontal.3",.blue)
             action("Keep Recent files · \(days) days","clock"){daysText=String(days);panel="Keep Recent files"}
             action("Clear Recent History","clock.arrow.circlepath"){panel="Clear Recent History?"}
-            Link(destination:URL(string:"https://apps.apple.com/app/id6842603360")!){actionLabel("Check for updates","arrow.down.square")}
+            action("Check for updates","arrow.down.square") { Task { if let message = await updates.check(manual:true) { cabinet.error = message } } }
             Link(destination:URL(string:"https://apps.apple.com/app/id6842603360?action=write-review")!){actionLabel("Rate app","star.fill")}
             ShareLink(item:URL(string:"https://apps.apple.com/app/id6842603360")!){actionLabel("Share app","square.and.arrow.up")}
             action("Help & Feedback","questionmark.circle"){panel="Help & Feedback"}

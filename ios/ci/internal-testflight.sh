@@ -68,6 +68,7 @@ ruby -ryaml -rjson - "$team" "$profile_uuid" <<'RUBY'
 team, profile = ARGV
 spec = YAML.load_file('ios/project.yml')
 settings = spec.fetch('targets').fetch('WReader').fetch('settings').fetch('base')
+settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) WREADER_INTERNAL'
 settings.merge!('DEVELOPMENT_TEAM' => team, 'CODE_SIGN_STYLE' => 'Manual',
                 'CODE_SIGN_IDENTITY[sdk=iphoneos*]' => 'Apple Distribution',
                 'PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]' => profile)
