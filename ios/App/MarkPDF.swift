@@ -2,6 +2,7 @@ import SwiftUI
 import PDFKit
 import PhotosUI
 import ImageIO
+import UniformTypeIdentifiers
 
 enum MarkMode: String, Identifiable { case sign = "Sign PDF", stamp = "Stamp PDF"; var id: String { rawValue } }
 struct MarkRequest: Identifiable { let id = UUID(); let entry: Entry; let mode: MarkMode; let page: Int }
@@ -31,6 +32,9 @@ struct MarkPDF: View {
     @State private var place = "Center"
     @State private var result: Entry?
     @State private var error: String?
+    @State private var signatureFile: SignaturePNG?
+    @State private var exportingPNG = false
+    @State private var zoom: CGFloat = 1
     private let colors: [String: UIColor] = ["Black":.black,"Red":.systemRed,"Blue":.systemBlue,"Teal":.systemTeal,"Green":.systemGreen,"Purple":.systemPurple,"Orange":.systemOrange,"Charcoal":.darkGray]
     private var signatureURL: URL { URL.applicationSupportDirectory.appending(path:"WReader/private-signature.png") }
 
@@ -45,7 +49,7 @@ struct MarkPDF: View {
             if request.mode == .stamp {
                 filename = (request.entry.name as NSString).deletingPathExtension + "_stamped.pdf"
                 allPages = true; place = "Diagonal"
-            }
+            } else { filename=(request.entry.name as NSString).deletingPathExtension+" signed.pdf" }
             if doc == nil || doc?.isEncrypted == true { error="Open an unprotected PDF to edit it." }
         }.fileImporter(isPresented:$imagePicker,allowedContentTypes:[.png,.jpeg]) { response in
             do {
@@ -60,7 +64,10 @@ struct MarkPDF: View {
                 }
                 setMark(img)
             } catch { if (error as NSError).code != NSUserCancelledError { self.error=error.localizedDescription } }
-        }.fullScreenCover(item:$result){ Reader(entry:$0) }
+        }.fileExporter(isPresented:$exportingPNG,document:signatureFile,contentType:.png,defaultFilename:"signature") { response in
+            if case .failure(let issue)=response, (issue as NSError).code != NSUserCancelledError { error=issue.localizedDescription };signatureFile=nil
+        }
+        .overlay { if let result { PDFSavedDialog(entry:result,cabinet:cabinet) { self.result=nil; dismiss() } } }
         .alert("W Reader",isPresented:Binding(get:{error != nil},set:{if !$0 {error=nil}})){Button("OK") {}} message:{ Text(error ?? "") }
     }
 
@@ -111,23 +118,18 @@ struct MarkPDF: View {
                             Text("Saved only on this device. You can delete it at any time.").font(.footnote).foregroundStyle(.secondary)
                         }.frame(maxWidth:.infinity,alignment:.leading)
                     } else {
-                        if let pdfPage=doc?.page(at:page), let overlay=currentImage() {
-                            let size=visualSize(pdfPage)
-                            GeometryReader { geo in
-                                let rect=placement(geo.size,overlay)
-                                ZStack(alignment:.topLeading) {
-                                    Image(uiImage:pdfPage.thumbnail(of:CGSize(width:700,height:900),for:.cropBox)).resizable()
-                                    Image(uiImage:overlay).resizable().frame(width:rect.width,height:rect.height)
-                                        .rotationEffect(.degrees(place=="Diagonal" ? -35:0)).position(x:rect.midX,y:rect.midY)
-                                }.contentShape(Rectangle()).gesture(DragGesture(minimumDistance:0).onChanged { v in
-                                    location=CGPoint(x:v.location.x/geo.size.width,y:v.location.y/geo.size.height)
-                                })
-                            }.aspectRatio(size.width/size.height,contentMode:.fit)
+                        HStack {
+                            Button {page-=1;zoom=1} label:{Image(systemName:"chevron.left")}.disabled(page==0).accessibilityLabel("Previous page")
+                            Text("Page \(page+1) / \(doc?.pageCount ?? 0)").font(.footnote)
+                            Button {page+=1;zoom=1} label:{Image(systemName:"chevron.right")}.disabled(page+1 >= (doc?.pageCount ?? 0)).accessibilityLabel("Next page")
                         }
-                        Stepper("Page \(page+1) / \(doc?.pageCount ?? 0)",value:$page,in:0...max(0,(doc?.pageCount ?? 1)-1))
+                        Text("Drag signature to place · Pinch page to zoom").font(.footnote).foregroundStyle(.secondary)
+                        if let pdfPage=doc?.page(at:page), let overlay=mark { placementPreview(pdfPage, overlay) }
                         HStack { Text("Size"); Slider(value:$width,in:0.12...0.8) }
-                        if request.mode == .sign { Button("Draw new signature") { mark=nil;paths=[] } }
-                        Button(request.mode == .sign ? "Save signed copy" : "Save stamped copy") { export() }.buttonStyle(.borderedProminent)
+                        HStack {Button("Draw new signature") { mark=nil;paths=[];reuse=false;zoom=1 };Spacer()
+                            Button("Export PNG") { if let data=mark?.pngData(){signatureFile=SignaturePNG(bytes:data);exportingPNG=true} }
+                        }
+                        OutlinedDocumentField(title:"New PDF name",symbol:"doc"){TextField("New PDF name",text:$filename)}
                     }
                 }.padding()
             }.navigationBarTitleDisplayMode(.inline).toolbar {
@@ -135,14 +137,36 @@ struct MarkPDF: View {
                     HStack { Button { dismiss() } label:{Image(systemName:"xmark")}.accessibilityLabel("Close"); Text(request.mode.rawValue).font(.title3) }
                 }
             }.safeAreaInset(edge:.bottom) {
-                if request.mode == .sign && mark == nil {
+                if request.mode == .sign {
                     HStack { Spacer(); Button("Cancel"){dismiss()}
-                        Button("Place signature"){placeDrawing()}.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                            .disabled(!paths.contains { $0.count>1 })
+                        if mark == nil {
+                            Button("Place signature"){placeDrawing()}.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(!paths.contains { $0.count>1 })
+                        } else {
+                            Button("Save signed copy"){export()}.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(!validPDFName(filename))
+                        }
                     }.padding(.horizontal).padding(.vertical,8).background(Color(uiColor:.systemBackground))
                 }
             }
         }
+    }
+    @GestureState private var pinch: CGFloat = 1
+    private func placementPreview(_ page: PDFPage, _ image: UIImage) -> some View {
+        let size=visualSize(page)
+        return GeometryReader { bounds in
+            let scale=max(1,min(4,zoom*pinch))
+            let rect=placement(bounds.size,image)
+            ZStack(alignment:.topLeading) {
+                Image(uiImage:page.thumbnail(of:CGSize(width:850,height:1100),for:.cropBox)).resizable()
+                Image(uiImage:image).resizable().frame(width:rect.width,height:rect.height).position(x:rect.midX,y:rect.midY)
+            }
+            .scaleEffect(scale)
+            .frame(width:bounds.size.width,height:bounds.size.height).clipped().contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance:0).onChanged { v in
+                location=CGPoint(x:0.5+(v.location.x/bounds.size.width-0.5)/scale,y:0.5+(v.location.y/bounds.size.height-0.5)/scale)
+            })
+            .simultaneousGesture(MagnificationGesture().updating($pinch){v,state,_ in state=v}.onEnded{zoom=max(1,min(4,zoom*$0))})
+            .overlay(alignment:.topTrailing){if zoom>1 {Button("Fit"){zoom=1}.buttonStyle(.bordered)}}
+        }.aspectRatio(size.width/size.height,contentMode:.fit)
     }
     func makePath(_ size:CGSize)->Path {
         var p=Path()
@@ -190,7 +214,7 @@ struct MarkPDF: View {
     func export() {
         guard let output = makeOutput() else { return }
         do {
-            result = try storePDF(output, name:(request.entry.name as NSString).deletingPathExtension + " signed.pdf", in:cabinet)
+            result = try storePDF(output, name:filename, in:cabinet)
         } catch { self.error = error.localizedDescription }
     }
     private func makeOutput() -> PDFDocument? {
@@ -219,9 +243,7 @@ struct MarkPDF: View {
     private func invalidatePreview() { staged = nil; preview = nil }
     private func picker(_ title:String,_ icon:String, value:String, choices:[String], change:@escaping (String)->Void) -> some View {
         OutlinedDocumentField(title:title,symbol:icon) {
-            Menu {
-                ForEach(choices,id:\.self) { option in Button(option) { change(option); invalidatePreview() } }
-            } label: {
+            ReaderChoiceMenu(options:choices,selected:value,symbol:icon,choose:{change($0);invalidatePreview()}) {
                 HStack {
                     if title == "Color" { Circle().fill(Color(uiColor:colors[value] ?? .systemRed)).frame(width:15,height:15) }
                     Text(value); Spacer(); Image(systemName:"chevron.down").font(.caption)
@@ -263,4 +285,15 @@ struct MarkPDF: View {
             }
         }
     }
+}
+
+struct SignaturePNG: FileDocument {
+    static var readableContentTypes: [UTType] { [.png] }
+    let bytes: Data
+    init(bytes: Data) { self.bytes=bytes }
+    init(configuration: ReadConfiguration) throws {
+        guard let data=configuration.file.regularFileContents else {throw CocoaError(.fileReadCorruptFile)}
+        bytes=data
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents:bytes) }
 }

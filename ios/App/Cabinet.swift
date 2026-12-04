@@ -35,6 +35,13 @@ final class Cabinet: ObservableObject {
     }
 
     func url(_ e: Entry) -> URL { root.appending(path: e.id.uuidString).appending(path: "document." + e.ext) }
+    func namedCopy(_ entry: Entry) throws -> URL {
+        let folder=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        let destination=folder.appending(path:(entry.name as NSString).lastPathComponent)
+        do {try FileManager.default.copyItem(at:url(entry),to:destination);return destination}
+        catch {try? FileManager.default.removeItem(at:folder);throw error}
+    }
     func commit(_ items: [Entry]) throws {
         try JSONEncoder().encode(items).write(to: index, options: .atomic)
         entries = items

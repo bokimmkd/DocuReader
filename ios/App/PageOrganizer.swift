@@ -123,7 +123,7 @@ struct PageOrganizer: View {
                 incoming = try read(url); included = Set(incoming.map(\.id)); range = ""; dialog = .add
             } catch { if (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription } }
         }
-        .fullScreenCover(item: $saved) { Reader(entry: $0) }
+        .overlay { if let saved { PDFSavedDialog(entry:saved,cabinet:cabinet) { self.saved=nil } } }
         .alert("W Reader", isPresented: Binding(get:{ error != nil },set:{ if !$0 { error=nil } })) { Button("OK") {} } message: { Text(error ?? "") }
     }
 

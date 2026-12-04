@@ -50,6 +50,7 @@ struct Dashboard: View {
     @State private var locating: Entry?
     @State private var bulkValue = ""
     @State private var deletingCategory = ""
+    @State private var removedEntries: [Entry] = []
     @State private var shareURL: URL?
     @State private var mark: MarkRequest?
     @Environment(\.colorScheme) var scheme
@@ -211,11 +212,14 @@ struct Dashboard: View {
                     Text("Add documents, books or images.").font(.caption)
                 }.foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
             }
-            ScrollView { LazyVStack(spacing:0){
+            if !shown.isEmpty { ScrollView { LazyVStack(spacing:0){
                 ForEach(Array(shown.enumerated()),id:\.element.id){ idx,e in row(e,library:true); Divider()
                     if !store.active && !selecting && idx >= 4 && (idx-4)%10 == 0 { ReaderAdSlot(inline:true) }
                 }
-            } }
+            } } }
+            if !removedEntries.isEmpty {
+                HStack {Text("Removed from Library").font(.footnote);Spacer();Button("Undo") { undoRemoval() };Button { removedEntries=[] } label:{Image(systemName:"xmark")}.accessibilityLabel("Dismiss") }.padding(8).background(tintPanel,in:RoundedRectangle(cornerRadius:8))
+            }
         }
     }
     private var selectionBar: some View {
@@ -239,6 +243,7 @@ struct Dashboard: View {
         let ids=selecting ? selection : Set([editing?.id].compactMap{$0})
         let value=bulkValue.trimmingCharacters(in:.whitespacesAndNewlines)
         do {
+            let before=cabinet.entries.filter{ids.contains($0.id)}
             try cabinet.commit(cabinet.entries.map { entry in
                 guard ids.contains(entry.id) else {return entry}
                 var e=entry
@@ -251,11 +256,21 @@ struct Dashboard: View {
                 }
                 return e
             })
+            if panel=="Remove from Library" {removedEntries=before}
             selection=[];selecting=false;panel=nil
         } catch { cabinet.error=error.localizedDescription }
     }
+    private func undoRemoval() {
+        let previous=Dictionary(uniqueKeysWithValues:removedEntries.map{($0.id,$0)})
+        do {try cabinet.commit(cabinet.entries.map { item in
+            guard let old=previous[item.id] else {return item}
+            var e=item;e.saved = e.saved || old.saved;e.favorite = e.favorite || old.favorite;return e
+        });removedEntries=[]} catch {cabinet.error=error.localizedDescription}
+    }
     func filterMenu(_ value:Binding<String>,options:[String],icon:String) -> some View {
-        Menu { Picker("",selection:value){ ForEach(options,id:\.self){Text($0).tag($0)} } } label:{Label(value.wrappedValue,systemImage:icon).lineLimit(1)}
+        ReaderChoiceMenu(options:options,selected:value.wrappedValue,symbol:icon,choose:{value.wrappedValue=$0}) {
+            HStack(spacing:3){Image(systemName:icon);Text(value.wrappedValue).lineLimit(1);Image(systemName:"chevron.down").font(.system(size:8,weight:.bold))}.foregroundStyle(ReaderBrand.blue)
+        }
     }
     func row(_ e:Entry,library:Bool) -> some View {
         HStack(spacing:5){
@@ -268,7 +283,7 @@ struct Dashboard: View {
                         Text(library ? [e.category,e.tags,e.saved ? "Saved locally":"Recent"].filter{ !$0.isEmpty }.joined(separator:" · ") : typeName(e.ext.uppercased())+" · "+(e.ext=="pdf" && e.page>0 ? "Page \(e.page+1)" : "Local file")).font(.caption).lineLimit(1).foregroundStyle(.secondary)
                     };Spacer(minLength:0)
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).accessibilityIdentifier("Open "+e.name)
             Button { cabinet.edit(e.id){$0.favorite.toggle();if $0.favorite {$0.saved=true}} } label:{Image(systemName:e.favorite ? "star.fill":"star").foregroundStyle(e.favorite ? Color.yellow:.secondary).frame(width:32,height:44)}.accessibilityLabel("Favorite")
             if library {
                 Button { pdfSubmenu=false; menuDocument=e } label: {
@@ -285,11 +300,7 @@ struct Dashboard: View {
         case .select: selecting=true; selection=[e.id]
         case .share:
             do {
-                let folder=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
-                try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-                let output=folder.appending(path:(e.name as NSString).lastPathComponent)
-                try FileManager.default.copyItem(at:cabinet.url(e),to:output)
-                shareURL=output
+                shareURL=try cabinet.namedCopy(e)
             } catch { cabinet.error=error.localizedDescription }
         case .sign,.stamp: mark=MarkRequest(entry:e,mode:action == .sign ? .sign : .stamp,page:e.page)
         case .protect: editing=e; panel=action.rawValue
@@ -383,9 +394,7 @@ struct Dashboard: View {
                     }
                     Text(".\(editing?.ext ?? "") is kept automatically").font(.caption).foregroundStyle(.secondary).padding(.leading,14)
                     OutlinedDocumentField(title:"Category",symbol:"folder") {
-                        Menu {
-                            ForEach(["Uncategorized"]+collections,id:\.self) { c in Button(c) { editCategory=c } }
-                        } label: {
+                        ReaderChoiceMenu(options:["Uncategorized"]+collections,selected:editCategory,symbol:"folder",choose:{editCategory=$0}) {
                             HStack { Text(editCategory); Spacer(); Image(systemName:"chevron.down").font(.caption) }
                         }.buttonStyle(.plain)
                     }
@@ -433,7 +442,14 @@ struct Dashboard: View {
                     } else {
                         info("Open documents and attachments", "Tap Open document and choose a file in Files. W Reader reads PDF, Word, Excel, TXT, CSV, PowerPoint, EPUB, RTF, ODT and images locally. From another app, open its share menu and choose W Reader when available.")
                         info("Home, Library and Recent", "Choose a format on Home to filter your Library. Tap + Add to save a local copy. Tap a star to favorite a document. Use the menu beside a row to rename it, share it or edit its category and tags.")
+                        info("Names, categories and tags", "In Library, open the menu beside a file and choose Rename or Category & tags. The name is used when sharing. Find files by name, category or tag and sort by Recent, Name or Type.")
+                        info("Read and find text", "In a PDF, tap Pages for thumbnails, Go to for a page number, or Find to search selectable text. Pinch to zoom and drag to move around the page.")
+                        info("Print and convert to PDF", "Use the printer icon in a PDF or an Office document. In Tools, Convert to PDF opens a document, book or image for export. On iPhone, Files and the print sheet handle the destination.")
                         info("PDF tools", "Open Tools to sign, add, extract, reorder, rotate or delete pages. Save the result as a new PDF.")
+                        info("Library selection", "Choose Select in a document menu. All shown selects the filtered list. The selection toolbar lets you assign a category, add or remove tags, and remove entries from Library.")
+                        info("Book mode", "Use Book mode for PDF, EPUB and TXT. Tap the bookmark to save your place. In a text book, Aa changes size, margins, theme and line spacing.")
+                        info("Sign PDFs", "Draw or import a signature, place it on the page, then save a named copy. Save for reuse keeps a signature on this device.")
+                        info("Stamp and password copies", "Stamp PDF lets you choose the wording, color, position, pages and date. Preview the stamp before saving. Share with password creates a protected PDF for sharing.")
                         info("Ad-free Lifetime", "Buy once in Settings to remove banners. Use Restore Purchase with the Apple Account that made the purchase.")
                     }
                     Link(destination:URL(string:"mailto:bokimk.ap@gmail.com")!) {Label("Contact support",systemImage:"envelope").frame(maxWidth:.infinity)}.buttonStyle(.bordered)

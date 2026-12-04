@@ -89,3 +89,67 @@ struct FileGlyph: View {
         }.frame(width:24,height:24).accessibilityHidden(true)
     }
 }
+
+struct PDFSavedDialog: View {
+    let entry: Entry
+    let cabinet: Cabinet
+    let done: () -> Void
+    @State private var open = false
+    @State private var sharing = false
+    @State private var shareURL: URL?
+    @State private var problem: String?
+    var body: some View {
+        BrandDialog(title:"PDF saved",cancel:done) {
+            Text(entry.name).font(.subheadline.bold())
+            HStack {
+                Button("Open",systemImage:"arrow.up.right.square"){open=true}
+                Button("Share",systemImage:"square.and.arrow.up"){
+                    do {
+                        shareURL=try cabinet.namedCopy(entry);sharing=true
+                    } catch {problem=error.localizedDescription}
+                }
+                Button("Print",systemImage:"printer"){
+                    let control=UIPrintInteractionController.shared
+                    control.printingItem=cabinet.url(entry);control.present(animated:true)
+                }
+            }.font(.subheadline)
+            HStack {Spacer();Button("Done",action:done)}
+        }
+        .fullScreenCover(isPresented:$open){Reader(entry:entry)}
+        .sheet(isPresented:$sharing,onDismiss:{
+            if let shareURL {try? FileManager.default.removeItem(at:shareURL.deletingLastPathComponent())}
+            shareURL=nil
+        }){if let shareURL {ShareFile(url:shareURL)}}
+        .alert("W Reader",isPresented:Binding(get:{problem != nil},set:{if !$0 {problem=nil}})){Button("OK") {}} message:{Text(problem ?? "")}
+    }
+}
+
+struct ReaderChoiceMenu<Trigger: View>: View {
+    let options: [String]
+    let selected: String
+    let symbol: String
+    let choose: (String) -> Void
+    @ViewBuilder let trigger: Trigger
+    @State private var open = false
+    var body: some View {
+        Button { open=true } label:{trigger}.buttonStyle(.plain)
+            .popover(isPresented:$open) {
+                ScrollView {
+                    VStack(spacing:0) {
+                        ForEach(options,id:\.self) { option in
+                            Button {
+                                choose(option);open=false
+                            } label:{
+                                HStack(spacing:10) {
+                                    Image(systemName:symbol).frame(width:20).foregroundStyle(ReaderBrand.blue)
+                                    Text(option).font(.subheadline).lineLimit(2)
+                                    Spacer()
+                                    if selected==option {Image(systemName:"checkmark").foregroundStyle(ReaderBrand.blue)}
+                                }.padding(.horizontal,12).frame(maxWidth:.infinity,minHeight:40).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }.frame(width:218,height:min(320,CGFloat(options.count)*40)).presentationCompactAdaptation(.popover)
+            }
+    }
+}

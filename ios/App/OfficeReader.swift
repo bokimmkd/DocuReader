@@ -91,7 +91,7 @@ struct OfficeReader: View {
             case .success(let url): do { exported=try cabinet.receive(url,save:true) } catch { problem=error.localizedDescription }
             case .failure(let e): if (e as NSError).code != NSUserCancelledError {problem=e.localizedDescription}
             }
-        }.fullScreenCover(item:$exported){Reader(entry:$0)}
+        }.overlay {if let exported {PDFSavedDialog(entry:exported,cabinet:cabinet){self.exported=nil}}}
         .alert("W Reader",isPresented:Binding(get:{problem != nil},set:{ if !$0 { problem = nil } })) {
             Button("OK") {}
         } message:{ Text(problem ?? "") }

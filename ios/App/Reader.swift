@@ -175,10 +175,7 @@ struct Reader: View {
     private func go(_ index:Int) { if let target=pdf.document?.page(at:index) { pdf.go(to:target) }; panel=nil }
     private func shareFile() {
         do {
-            let dir=FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
-            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
-            let dest=dir.appending(path:(entry.name as NSString).lastPathComponent)
-            try FileManager.default.copyItem(at:library.url(entry),to:dest); share=dest
+            share=try library.namedCopy(entry)
         } catch { problem=error.localizedDescription }
     }
     @ViewBuilder private var readerDialog: some View {
