@@ -37,11 +37,11 @@ struct MarkPDF: View {
                     if request.mode == .sign && mark == nil {
                         VStack(alignment:.leading,spacing:10) {
                             Text("New PDF copy · Original unchanged").font(.footnote).foregroundStyle(.secondary)
-                            Button { imagePicker=true } label:{ Label("Import PNG / JPG",systemImage:"photo.fill") }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                            Button { imagePicker=true } label:{ Label("Import PNG / JPG",systemImage:"photo.fill") }.buttonStyle(.bordered).buttonBorderShape(.capsule).overlay(Capsule().stroke(Color.secondary.opacity(0.7)))
                             Button {
                                 if let stored=UIImage(contentsOfFile:signatureURL.path) { mark=stored }
                                 else { error="Saved signature could not be opened." }
-                            } label:{Label("My signature",systemImage:"signature")}.buttonStyle(.bordered).buttonBorderShape(.capsule).disabled(!hasSavedSignature)
+                            } label:{Label("My signature",systemImage:"signature")}.buttonStyle(.bordered).buttonBorderShape(.capsule).overlay(Capsule().stroke(Color.secondary.opacity(0.7))).disabled(!hasSavedSignature)
                             Button("Delete saved signature") {
                                 do { try FileManager.default.removeItem(at:signatureURL); hasSavedSignature=false }
                                 catch { self.error=error.localizedDescription }
@@ -71,7 +71,7 @@ struct MarkPDF: View {
                         } }
                             HStack {
                                 Button("Clear / Retry") { paths=[] }
-                                Spacer()
+                                Spacer().frame(width:12)
                                 Button { reuse.toggle() } label: { Label("Save for reuse",systemImage:reuse ? "checkmark.square.fill":"square") }.buttonStyle(.plain)
                             }
                             Text("Saved only on this device. You can delete it at any time.").font(.footnote).foregroundStyle(.secondary)

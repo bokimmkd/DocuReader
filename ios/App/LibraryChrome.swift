@@ -56,7 +56,7 @@ struct DocumentActionPopup: View {
     @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 39
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        let width = min(available.width - 16, max(216, rowHeight * 5.6))
+        let width = min(available.width - 16, max(236, rowHeight * 6.1))
         let height = min(CGFloat(items.count) * rowHeight + 9, max(1, available.height - 16))
         let x = max(8, min(available.width - width - 8, anchor.maxX - width))
         let y = max(8, min(available.height - height - 8, anchor.minY))
@@ -69,7 +69,7 @@ struct DocumentActionPopup: View {
                         Button { perform(item) } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: item.symbol).frame(width: 20).foregroundStyle(item == .remove ? Color.red : .blue)
-                                Text(item.rawValue).foregroundStyle(item == .remove ? Color.red : .primary)
+                                Text(item.rawValue).font(.callout).layoutPriority(1).foregroundStyle(item == .remove ? Color.red : .primary)
                                 Spacer(minLength: 0)
                                 if item == .tools { Image(systemName: "chevron.right").font(.caption) }
                             }.padding(.horizontal,12).frame(maxWidth:.infinity,minHeight:rowHeight,alignment:.leading).contentShape(Rectangle())
