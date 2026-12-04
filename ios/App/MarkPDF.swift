@@ -19,6 +19,7 @@ struct MarkPDF: View {
     @State private var width = 0.34
     @State private var imagePicker = false
     @State private var reuse = false
+    @State private var hasSavedSignature = false
     @State private var stamp = "CONFIDENTIAL"
     @State private var addDate = false
     @State private var allPages = false
@@ -34,11 +35,32 @@ struct MarkPDF: View {
             ScrollView {
                 VStack(spacing:14) {
                     if request.mode == .sign && mark == nil {
-                        Picker("Ink",selection:$ink) { ForEach(["Black","Blue","Red"],id:\.self) { Text($0) } }.pickerStyle(.segmented)
+                        VStack(alignment:.leading,spacing:10) {
+                            Text("New PDF copy · Original unchanged").font(.footnote).foregroundStyle(.secondary)
+                            Button { imagePicker=true } label:{ Label("Import PNG / JPG",systemImage:"photo.fill") }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                            Button {
+                                if let stored=UIImage(contentsOfFile:signatureURL.path) { mark=stored }
+                                else { error="Saved signature could not be opened." }
+                            } label:{Label("My signature",systemImage:"signature")}.buttonStyle(.bordered).buttonBorderShape(.capsule).disabled(!hasSavedSignature)
+                            Button("Delete saved signature") {
+                                do { try FileManager.default.removeItem(at:signatureURL); hasSavedSignature=false }
+                                catch { self.error=error.localizedDescription }
+                            }.disabled(!hasSavedSignature)
+                            Text("Draw your signature").font(.headline).padding(.top,8)
+                            HStack {
+                                ForEach(["Black","Blue","Red"],id:\.self) { color in
+                                    Button { ink=color } label:{
+                                        HStack(spacing:5){Circle().fill(Color(uiColor:colors[color] ?? .black)).frame(width:11,height:11);Text(color)}
+                                            .font(.subheadline).padding(.horizontal,10).frame(minHeight:32)
+                                            .background(ink==color ? Color.blue.opacity(0.15) : .clear,in:RoundedRectangle(cornerRadius:7))
+                                            .overlay(RoundedRectangle(cornerRadius:7).stroke(ink==color ? .clear : Color.secondary))
+                                    }.buttonStyle(.plain).accessibilityAddTraits(ink==color ? .isSelected : [])
+                                }
+                            }
                         Canvas { ctx,s in
                             let p = makePath(s)
                             ctx.stroke(p,with:.color(Color(uiColor:colors[ink] ?? .black)),style:StrokeStyle(lineWidth:3,lineCap:.round,lineJoin:.round))
-                        }.background(.white).frame(height:150).border(.gray)
+                        }.background(.white).frame(height:175).border(Color.secondary.opacity(0.4))
                         .overlay { GeometryReader { geo in
                             Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance:0)
                                 .onChanged { v in
@@ -47,22 +69,13 @@ struct MarkPDF: View {
                                     paths[paths.count-1].append(pt)
                                 }.onEnded { _ in paths.append([]) })
                         } }
-                        HStack { Button("Clear") { paths=[] }; Spacer(); Button("Import PNG / JPG") { imagePicker=true } }
-                        Toggle("Save for reuse",isOn:$reuse)
-                        Button("Place signature") {
-                            let size=CGSize(width:720,height:300)
-                            let image=UIGraphicsImageRenderer(size:size).image { _ in
-                                let p=UIBezierPath(cgPath:makePath(size).cgPath)
-                                (colors[ink] ?? .black).setStroke(); p.lineWidth=6; p.lineCapStyle = .round; p.stroke()
+                            HStack {
+                                Button("Clear / Retry") { paths=[] }
+                                Spacer()
+                                Button { reuse.toggle() } label: { Label("Save for reuse",systemImage:reuse ? "checkmark.square.fill":"square") }.buttonStyle(.plain)
                             }
-                            setMark(image)
-                        }.disabled(!paths.contains { $0.count>1 })
-                        if FileManager.default.fileExists(atPath:signatureURL.path) {
-                            Button("My signature") { mark=UIImage(contentsOfFile:signatureURL.path) }
-                            Button("Delete saved signature",role:.destructive) {
-                                do { try FileManager.default.removeItem(at:signatureURL); paths=[] } catch { self.error=error.localizedDescription }
-                            }
-                        }
+                            Text("Saved only on this device. You can delete it at any time.").font(.footnote).foregroundStyle(.secondary)
+                        }.frame(maxWidth:.infinity,alignment:.leading)
                     } else {
                         if request.mode == .stamp {
                             Picker("Preset",selection:$stamp) { ForEach(["CONFIDENTIAL","COPY","PAID","APPROVED","DRAFT","VOID","RECEIVED",stamp].reduce(into:[String]()){ if !$0.contains($1) { $0.append($1) } },id:\.self){ Text($0) } }
@@ -92,8 +105,20 @@ struct MarkPDF: View {
                         Button(request.mode == .sign ? "Save signed copy" : "Save stamped copy") { export() }.buttonStyle(.borderedProminent)
                     }
                 }.padding()
-            }.navigationTitle(request.mode.rawValue).toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close"){ dismiss() } } }
+            }.navigationBarTitleDisplayMode(.inline).toolbar {
+                ToolbarItem(placement:.topBarLeading) {
+                    HStack { Button { dismiss() } label:{Image(systemName:"xmark")}.accessibilityLabel("Close"); Text(request.mode.rawValue).font(.title3) }
+                }
+            }.safeAreaInset(edge:.bottom) {
+                if request.mode == .sign && mark == nil {
+                    HStack { Spacer(); Button("Cancel"){dismiss()}
+                        Button("Place signature"){placeDrawing()}.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                            .disabled(!paths.contains { $0.count>1 })
+                    }.padding(.horizontal).padding(.vertical,8).background(Color(uiColor:.systemBackground))
+                }
+            }
         }.task {
+            hasSavedSignature=FileManager.default.fileExists(atPath:signatureURL.path)
             doc=PDFDocument(url:cabinet.url(request.entry)); page=min(max(0,request.page),max(0,(doc?.pageCount ?? 1)-1))
             if doc == nil || doc?.isEncrypted == true { error="Open an unprotected PDF to edit it." }
         }.fileImporter(isPresented:$imagePicker,allowedContentTypes:[.png,.jpeg]) { response in
@@ -119,6 +144,15 @@ struct MarkPDF: View {
         }
         return p
     }
+    private func placeDrawing() {
+        let size=CGSize(width:720,height:350)
+        let image=UIGraphicsImageRenderer(size:size).image { _ in
+            let path=UIBezierPath(cgPath:makePath(size).cgPath)
+            (colors[ink] ?? .black).setStroke()
+            path.lineWidth=6; path.lineCapStyle = .round; path.stroke()
+        }
+        setMark(image)
+    }
     func setMark(_ image:UIImage) {
         mark=image
         if reuse {
@@ -126,7 +160,7 @@ struct MarkPDF: View {
                 guard let data=image.pngData() else { throw CocoaError(.fileWriteUnknown) }
                 var url=signatureURL
                 try data.write(to:url,options:[.atomic,.completeFileProtection])
-                var settings=URLResourceValues();settings.isExcludedFromBackup=true;try url.setResourceValues(settings)
+                var settings=URLResourceValues();settings.isExcludedFromBackup=true;try url.setResourceValues(settings); hasSavedSignature=true
             } catch { self.error=error.localizedDescription }
         }
     }
@@ -177,3 +211,4 @@ struct MarkPDF: View {
         } catch {self.error=error.localizedDescription}
     }
 }
+

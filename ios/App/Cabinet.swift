@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 struct Entry: Codable, Identifiable, Hashable {
     let id: UUID
-    let source: String
+    var source: String
     var name: String
     let ext: String
     var recent: Date?
@@ -60,14 +60,19 @@ final class Cabinet: ObservableObject {
             for entry in removed { try? FileManager.default.removeItem(at: url(entry).deletingLastPathComponent()) }
         } catch { self.error = error.localizedDescription }
     }
-    func receive(_ source: URL, save: Bool) throws -> Entry {
+    func receive(_ source: URL, save: Bool, replacing original: Entry? = nil) throws -> Entry {
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }
         let ext = source.pathExtension.lowercased()
         guard Self.extensions.contains(ext) else { throw CocoaError(.fileReadUnsupportedScheme) }
         let identity = source.standardizedFileURL.absoluteString
-        var e = entries.first { $0.source == identity } ?? Entry(id: UUID(), source: identity,
+        if let original, original.ext != ext { throw CocoaError(.fileReadUnsupportedScheme) }
+        if let original, entries.contains(where: { $0.source == identity && $0.id != original.id }) {
+            throw CocoaError(.fileWriteFileExists)
+        }
+        var e = original ?? entries.first { $0.source == identity } ?? Entry(id: UUID(), source: identity,
             name: source.lastPathComponent, ext: ext, recent: nil, saved: false)
+        e.source = identity
         var coordinationError: NSError?
         var result: Result<Data, Error>?
         NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { file in
@@ -83,10 +88,19 @@ final class Cabinet: ObservableObject {
         let bytes = try result.get()
         let destination = url(e)
         try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let backup = destination.deletingLastPathComponent().appending(path: UUID().uuidString)
+        let changingLink = original != nil && FileManager.default.fileExists(atPath: destination.path)
+        if changingLink { try FileManager.default.copyItem(at: destination, to: backup) }
+        defer { if changingLink { try? FileManager.default.removeItem(at: backup) } }
         try bytes.write(to: destination, options: .atomic)
         e.saved = e.saved || save
         e.recent = Date()
-        try commit([e] + entries.filter { $0.id != e.id })
+        do { try commit([e] + entries.filter { $0.id != e.id }) }
+        catch {
+            if changingLink { _ = try FileManager.default.replaceItemAt(destination, withItemAt: backup) }
+            throw error
+        }
         return e
     }
 }
+
