@@ -25,7 +25,7 @@ final class ReaderUpdates: ObservableObject {
 
     #if WREADER_INTERNAL
     let channel = "TestFlight"
-    let destination = URL(string:"itms-beta://itunes.apple.com/app/id6842603360")!
+    let destination = URL(string:"https://testflight.apple.com/v1/app/6842603360")!
     #else
     let channel = "App Store"
     let destination = URL(string:"https://apps.apple.com/app/id6842603360")!
@@ -54,6 +54,11 @@ final class ReaderUpdates: ObservableObject {
     }
 
     private func fetch() async throws -> ReaderRelease {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-simulate-newer-release") {
+            return ReaderRelease(version:"99.0",build:99)
+        }
+        #endif
         #if WREADER_INTERNAL
         let url = URL(string:"https://raw.githubusercontent.com/bokimmkd/DocuReader/wreader-beta-availability/available.json")!
         #else
