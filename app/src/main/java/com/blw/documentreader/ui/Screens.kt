@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.layout.*
@@ -257,7 +258,8 @@ fun ReaderScreen(vm: MainViewModel, onBack: () -> Unit,
     var query by remember { mutableStateOf("") }
     var toolsMenu by remember { mutableStateOf(false) }
     var shareMenu by remember(doc.uri) { mutableStateOf(false) }
-    val pageZooms = remember(session) { mutableStateMapOf<Int, Float>() }
+    val pageTransforms = remember(session) { mutableMapOf<Int, MutableState<PdfPageTransform>>() }
+    fun transformFor(page: Int) = pageTransforms.getOrPut(page) { mutableStateOf(PdfPageTransform()) }
     var singlePage by remember(session) { mutableStateOf(false) }
     var currentPage by remember(doc.uri) { mutableIntStateOf(doc.lastPage.coerceIn(0, session.pageCount - 1)) }
     LaunchedEffect(session, singlePage) {
@@ -327,14 +329,13 @@ fun ReaderScreen(vm: MainViewModel, onBack: () -> Unit,
             if (singlePage) BoxWithConstraints(Modifier.fillMaxSize().padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 72.dp),
                 contentAlignment = Alignment.Center) {
                 key(session, currentPage) {
-                    ReaderPage(session, currentPage, pageZooms[currentPage] ?: 1f,
-                        onZoom = { pageZooms[currentPage] = it }, fitHeight = maxHeight.value)
+                    ReaderPage(session, currentPage, transformFor(currentPage), fitHeight = maxHeight.value)
                 }
             } else LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 76.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(session.pageCount, key = { it }) { index ->
-                    ReaderPage(session, index, pageZooms[index] ?: 1f, onZoom = { pageZooms[index] = it })
+                    ReaderPage(session, index, transformFor(index))
                 }
             }
             if (!readingMode) FloatingPageNavigation(currentPage, session.pageCount, { navigate(currentPage - 1) }, { navigate(currentPage + 1) },
@@ -399,20 +400,17 @@ fun ReaderScreen(vm: MainViewModel, onBack: () -> Unit,
 private data class PdfViewport(val width: Int, val height: Int, val zoom: Float, val x: Float, val y: Float)
 
 @Composable
-private fun ReaderPage(session: PdfSession, index: Int, zoom: Float, onZoom: (Float) -> Unit, fitHeight: Float? = null) {
+private fun ReaderPage(session: PdfSession, index: Int, transformState: MutableState<PdfPageTransform>, fitHeight: Float? = null) {
     val density = LocalDensity.current.density
     val targetPixels = (LocalConfiguration.current.screenWidthDp * density).toInt()
     val image by produceState<Bitmap?>(initialValue = null, session, index, targetPixels) {
         value = try { session.render(index, targetPixels) } catch (_: Exception) { null }
     }
     var bounds by remember(session, index) { mutableStateOf(IntSize.Zero) }
-    var translateX by rememberSaveable(index) { mutableFloatStateOf(0f) }
-    var translateY by rememberSaveable(index) { mutableFloatStateOf(0f) }
-    val currentZoom by rememberUpdatedState(zoom)
-    val changeZoom by rememberUpdatedState(onZoom)
-    val scale = zoom.coerceIn(1f, 8f)
-    val x = translateX.coerceIn(-bounds.width * (scale - 1f) / 2f, bounds.width * (scale - 1f) / 2f)
-    val y = translateY.coerceIn(-bounds.height * (scale - 1f) / 2f, bounds.height * (scale - 1f) / 2f)
+    var transform by transformState
+    val scale = transform.scale
+    val x = transform.offsetX * bounds.width
+    val y = transform.offsetY * bounds.height
     val viewport = PdfViewport(bounds.width, bounds.height, scale, x, y)
     val sharp by produceState<Pair<PdfViewport, Bitmap>?>(null, session, index, viewport) {
         if (viewport.width > 0 && viewport.height > 0 && scale > 1.01f) {
@@ -435,18 +433,24 @@ private fun ReaderPage(session: PdfSession, index: Int, zoom: Float, onZoom: (Fl
                     do {
                         val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                         if (event.changes.count { it.pressed } >= 2) multiTouch = true
-                        if (multiTouch || currentZoom > 1.01f) {
-                            val pinch = event.calculateZoom()
-                            val pan = event.calculatePan()
-                            val next = (currentZoom * pinch).coerceIn(1f, 8f)
-                            if (next.isFinite()) changeZoom(next)
-                            val oldX = translateX.coerceIn(-bounds.width * (currentZoom - 1f) / 2f, bounds.width * (currentZoom - 1f) / 2f)
-                            val oldY = translateY.coerceIn(-bounds.height * (currentZoom - 1f) / 2f, bounds.height * (currentZoom - 1f) / 2f)
-                            translateX = (oldX + pan.x).coerceIn(-bounds.width * (next - 1f) / 2f, bounds.width * (next - 1f) / 2f)
-                            translateY = (oldY + pan.y).coerceIn(-bounds.height * (next - 1f) / 2f, bounds.height * (next - 1f) / 2f)
-                            // At the page edge allow the parent list to continue scrolling.
-                            if (multiTouch || translateX != oldX || translateY != oldY)
-                                event.changes.forEach { if (it.pressed) it.consume() }
+                        if (multiTouch || transform.scale > 1f) {
+                            val previous = transform
+                            val focus = event.calculateCentroid(useCurrent = false)
+                            if (focus != androidx.compose.ui.geometry.Offset.Unspecified &&
+                                bounds.width > 0 && bounds.height > 0) {
+                                val pan = event.calculatePan()
+                                val next = previous.move(event.calculateZoom(),
+                                    focus.x / bounds.width - 0.5f, focus.y / bounds.height - 0.5f,
+                                    pan.x / bounds.width, pan.y / bounds.height)
+                                val verticalDrag = kotlin.math.abs(pan.y) >= kotlin.math.abs(pan.x)
+                                val handOffToList = !multiTouch && fitHeight == null && verticalDrag &&
+                                    next.offsetY == previous.offsetY
+                                if (!handOffToList) {
+                                    transform = next
+                                    if (multiTouch || next != previous)
+                                        event.changes.forEach { if (it.pressed) it.consume() }
+                                }
+                            }
                         }
                     } while (event.changes.any { it.pressed })
                 }

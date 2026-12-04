@@ -1,7 +1,12 @@
-name: W Reader 0.1.0 - Debug APK
+name: W Reader Android tests and debug APK
 on:
   push:
     branches: [main]
+  pull_request:
+    paths:
+      - 'app/src/main/java/com/blw/documentreader/ui/Screens.kt'
+      - 'app/src/main/java/com/blw/documentreader/ui/PdfPageTransform.kt'
+      - 'app/src/test/java/com/blw/documentreader/ui/PdfPageTransformTest.kt'
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,13 +30,16 @@ jobs:
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)"
           test -n "$SDKMANAGER"
           "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Package offline document readers
+        if: github.event_name == 'pull_request'
+        run: bash scripts/prepare-office-assets.sh
       - name: Unit tests and debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace --no-daemon
       - name: Upload APK
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: W-Reader-0.1.0-debug-apk
+          name: W-Reader-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 30
