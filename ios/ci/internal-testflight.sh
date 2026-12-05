@@ -58,7 +58,7 @@ api = json.loads(os.environ["APP_STORE_CONNECT_API_KEY_JSON"])
 options = dict(method="app-store-connect", destination="upload", teamID=team,
                signingStyle="manual", signingCertificate="Apple Distribution",
                provisioningProfiles={bundle: profile}, uploadSymbols=True,
-               manageAppVersionAndBuildNumber=False, testFlightInternalTestingOnly=True)
+               manageAppVersionAndBuildNumber=False, testFlightInternalTestingOnly=os.environ.get("WREADER_CHANNEL") != "store")
 (directory / "export.plist").write_bytes(plistlib.dumps(options))
 PY
 unset WREADER_DISTRIBUTION_P12_BASE64 WREADER_PROFILE_BASE64 APP_STORE_CONNECT_API_KEY_JSON
@@ -68,7 +68,12 @@ ruby -ryaml -rjson - "$team" "$profile_uuid" <<'RUBY'
 team, profile = ARGV
 spec = YAML.load_file('ios/project.yml')
 settings = spec.fetch('targets').fetch('WReader').fetch('settings').fetch('base')
-settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) WREADER_INTERNAL'
+if ENV['WREADER_CHANNEL'] == 'store'
+  settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) WREADER_STORE'
+  settings['WREADER_ADMOB_APP_ID'] = 'ca-app-pub-1171723950608276~6372765710'
+else
+  settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) WREADER_INTERNAL'
+end
 settings.merge!('DEVELOPMENT_TEAM' => team, 'CODE_SIGN_STYLE' => 'Manual',
                 'CODE_SIGN_IDENTITY[sdk=iphoneos*]' => 'Apple Distribution',
                 'PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]' => profile)

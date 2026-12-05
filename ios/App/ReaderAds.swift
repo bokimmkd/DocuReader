@@ -29,21 +29,25 @@ import UserMessagingPlatform
     }
 }
 
-private struct TestBanner:UIViewRepresentable {
+private struct ReaderBanner:UIViewRepresentable {
     var width:CGFloat
     var inline:Bool
     @Binding var height:CGFloat
     final class Observer:NSObject,BannerViewDelegate {
-        var owner:TestBanner
-        init(_ owner:TestBanner) { self.owner = owner }
+        var owner:ReaderBanner
+        init(_ owner:ReaderBanner) { self.owner = owner }
         func bannerViewDidReceiveAd(_ bannerView:BannerView) { owner.height = bannerView.adSize.size.height }
         func bannerView(_ bannerView:BannerView,didFailToReceiveAdWithError error:Error) { owner.height = 0 }
     }
     func makeCoordinator() -> Observer { Observer(self) }
     func makeUIView(context:Context) -> BannerView {
-        let size = inline ? adSizeFor(cgSize:CGSize(width:300,height:250)) : largeAnchoredAdaptiveBanner(width:width)
+        let size = inline ? inlineAdaptiveBanner(width:width,maxHeight:160) : largeAnchoredAdaptiveBanner(width:width)
         let banner = BannerView(adSize:size)
+        #if WREADER_STORE
+        banner.adUnitID = inline ? "ca-app-pub-1171723950608276/9005833762" : "ca-app-pub-1171723950608276/4769854091"
+        #else
         banner.adUnitID = inline ? "ca-app-pub-3940256099942544/2934735716" : "ca-app-pub-3940256099942544/2435281174"
+        #endif
         banner.delegate = context.coordinator
         banner.load(Request())
         return banner
@@ -59,7 +63,7 @@ struct ReaderAdSlot:View {
             GeometryReader { geo in
                 let width = floor(geo.size.width)
                 if width >= 300 {
-                    TestBanner(width:width,inline:inline,height:$height).frame(width:inline ? 300 : width,height:max(1,height))
+                    ReaderBanner(width:width,inline:inline,height:$height).frame(width:width,height:max(1,height))
                         .frame(maxWidth:.infinity).id(width)
                 }
             }.frame(height:height).clipped().accessibilityHidden(height == 0)

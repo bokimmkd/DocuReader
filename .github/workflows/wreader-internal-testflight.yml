@@ -1,7 +1,7 @@
 name: W Reader internal TestFlight
 on:
   push:
-    branches: [release/wreader-internal]
+    branches: [release/wreader-internal, release/wreader-store]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   upload:
-    if: github.repository == 'bokimmkd/DocuReader' && github.ref == 'refs/heads/release/wreader-internal'
+    if: github.repository == 'bokimmkd/DocuReader' && (github.ref == 'refs/heads/release/wreader-internal' || github.ref == 'refs/heads/release/wreader-store')
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -24,8 +24,9 @@ jobs:
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           bash ios/prepare-assets.sh
           xcodegen generate --spec ios/project.yml
-      - name: Sign and upload to internal TestFlight
+      - name: Sign and upload to App Store Connect
         env:
+          WREADER_CHANNEL: ${{ github.ref == 'refs/heads/release/wreader-store' && 'store' || 'internal' }}
           BUILD_NUMBER: ${{ github.run_number }}
           WREADER_DISTRIBUTION_P12_BASE64: ${{ secrets.WREADER_DISTRIBUTION_P12_BASE64 }}
           WREADER_PROFILE_BASE64: ${{ secrets.WREADER_PROFILE_BASE64 }}
