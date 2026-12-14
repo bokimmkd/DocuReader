@@ -109,8 +109,8 @@ class DocumentStore(private val context: Context) {
 
     /** Only remove UUID copies created by keepOffline and explicitly marked temporary.
      * Never ask an external provider to delete a source document. */
-    fun discardTemporary(entry: DocumentEntry, protected: Set<String>): Boolean {
-        if (!entry.temporaryCopy || entry.isSaved || entry.uri in protected) return false
+    fun discardTemporary(entry: DocumentEntry, protectedUris: Set<String>): Boolean {
+        if (!entry.temporaryCopy || entry.isSaved || entry.uri in protectedUris) return false
         val uri = Uri.parse(entry.uri)
         if (uri.scheme != "content" || uri.authority != "${context.packageName}.files") return false
         val name = uri.lastPathSegment ?: return false

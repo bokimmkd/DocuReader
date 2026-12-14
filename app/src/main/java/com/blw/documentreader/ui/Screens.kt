@@ -904,7 +904,7 @@ fun SettingsScreen(vm: MainViewModel, removeAds: () -> Unit, restore: () -> Unit
             title = { WReaderDialogTitle("Keep Recent files") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Enter 1–30 days after the last time you open a file. Save it to Library to keep it there longer.")
+                    Text("Enter 1–30 days after the last time you open a file. Temporary copies expire with history. Save files to Library to keep them.")
                     OutlinedTextField(value = input, onValueChange = { retentionInput = it },
                         label = { Text("Days (1–30)") }, singleLine = true,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -921,7 +921,7 @@ fun SettingsScreen(vm: MainViewModel, removeAds: () -> Unit, restore: () -> Unit
     }
     if (clearDialog) WReaderAlertDialog(onDismissRequest = { clearDialog = false },
         title = { WReaderDialogTitle("Clear recent history?") },
-        text = { Text("This removes only the history list. Your document files will not be deleted.") },
+        text = { Text("This clears history and removes temporary attachment copies. Save attachments to Library first if you need them. Originals and saved files are kept.") },
         confirmButton = { TextButton(onClick = { vm.clearRecent(); clearDialog = false }) { DialogActionLabel("Clear", Icons.Default.Clear) } },
         dismissButton = { TextButton(onClick = { clearDialog = false }) { DialogActionLabel("Cancel", Icons.Default.Close) } })
 }

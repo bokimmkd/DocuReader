@@ -139,6 +139,9 @@ class PrintExportTest {
                 if(type==DocumentTypes.EXCEL) {
                     js(web,"document.getElementById('sheet').value='3';document.getElementById('sheet').onchange()")
                     assertTrue(js(web,"window.prepareOfficePrint(true)").contains("exceeds"))
+                    js(web,"document.querySelectorAll('#sheetbar button')[1].click()")
+                    assertTrue(js(web,"document.getElementById('content').textContent").contains("TRUNCATED_END"))
+                    assertTrue(js(web,"window.prepareOfficePrint(true)").contains("exceeds"))
                 }
             } finally { scenario.onActivity{web.destroy()};scenario.close() }
         }

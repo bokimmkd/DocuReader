@@ -30,6 +30,7 @@ android {
             buildConfigField("String", "ADMOB_INLINE_ID", "\"ca-app-pub-1171723950608276/1442679721\"")
             manifestPlaceholders["admobAppId"] = "ca-app-pub-1171723950608276~9122924850"
             isMinifyEnabled = true
+            ndk { debugSymbolLevel = "SYMBOL_TABLE" }
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

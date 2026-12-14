@@ -73,10 +73,10 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
     private fun releaseExpired(entries: List<DocumentEntry>) {
         val candidates = entries.filter { it.temporaryCopy && !it.isSaved }
         if (candidates.isEmpty()) return
-        val protected = (recent + removed.map { it.second } + listOfNotNull(current))
+        val protectedUris = (recent + removed.map { it.second } + listOfNotNull(current))
             .flatMap { it.sourceUris + it.uri }.toSet()
         viewModelScope.launch(Dispatchers.IO) {
-            candidates.forEach { runCatching { store.discardTemporary(it, protected) } }
+            candidates.forEach { runCatching { store.discardTemporary(it, protectedUris) } }
         }
     }
     fun refreshAvailability() {
