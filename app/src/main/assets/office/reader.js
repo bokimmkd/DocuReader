@@ -112,6 +112,9 @@ function formatCell(cell) {
         if (value == null) return 'Not calculated';
     }
     if (value == null) return '';
+    // Excel stores the Wingdings check mark as a Latin small u with diaeresis.
+    // Only map a standalone glyph explicitly styled with that symbol font.
+    if (value === '\u00fc' && /^wingdings$/i.test(cell.font?.name || '')) return '\u2713';
     if (value instanceof Date) return value.toLocaleDateString(undefined,{timeZone:'UTC'});
     if (typeof value === 'object') {
         if (value.richText) return value.richText.map(part => part.text || '').join('');

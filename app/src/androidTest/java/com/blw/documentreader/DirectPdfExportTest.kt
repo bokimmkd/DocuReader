@@ -346,6 +346,37 @@ class DirectPdfExportTest {
         }
     }
 
+    @Test fun denseWorksheetKeepsSymbolsAndLastColumn() = runBlocking {
+        val uri = fixture("dense-grid.xlsx")
+        ActivityScenario.launch(PrintTestActivity::class.java).use { scenario ->
+            lateinit var web: WebView
+            scenario.onActivity { a ->
+                web = OfficeWebView.create(a, uri, "Excel")
+                a.setContentView(web)
+            }
+            try {
+                withTimeout(90000) {
+                    while (js(web, "window.officeReady===true") != "true") delay(150)
+                }
+                val source = DirectPdf.officeSnapshot(web)
+                assertEquals(99, source.html.count { it == '✓' })
+                for (fit in listOf(false, true)) {
+                    val file = DirectPdf.create(web.context, source, landscape = true, fitSheetToPage = fit)
+                    try {
+                        assertPrintableMargins(file)
+                        val (pages, text) = info(file)
+                        val compact = text.filterNot { it.isWhitespace() }
+                        if (fit) assertEquals(1, pages)
+                        assertEquals(99, compact.count { it == '✓' })
+                        assertEquals(198, compact.count { it == 'ü' })
+                        assertTrue(compact.contains("GROUP_26"))
+                        assertTrue(compact.contains("END_ZZ"))
+                    } finally { file.delete() }
+                }
+            } finally { scenario.onActivity { web.destroy() } }
+        }
+    }
+
     private fun click(d: UiDevice, selector: BySelector, timeout: Long = 15000) {
         val end = System.currentTimeMillis() + timeout
         do {

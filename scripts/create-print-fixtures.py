@@ -93,3 +93,23 @@ with ZipFile(root/'mixed-base.xlsx') as source, ZipFile(root/'mixed.xlsx','w',ZI
             data=ET.tostring(xml,encoding='utf-8')
         target.writestr(name,data)
 (root/'mixed-base.xlsx').unlink()
+
+# Dense, text-only grid with merged headings and a legacy font check mark.
+# Synthetic identifiers keep all tests independent of user spreadsheets.
+grid_book = Workbook()
+grid = grid_book.active
+for start, end in [(1, 4), (5, 11), (12, 17), (18, 25), (26, 30)]:
+    grid.merge_cells(start_row=1, end_row=1, start_column=start, end_column=end)
+    grid.cell(1, start, f"GROUP_{start}").font = Font(bold=True)
+for column in range(1, 31):
+    grid.column_dimensions[get_column_letter(column)].width = 15 if column == 2 else 11
+    grid.cell(2, column, f"Field\n{column}").alignment = Alignment(wrap_text=True)
+for row in range(3, 102):
+    grid.cell(row, 1, f"Item_{row}")
+    grid.cell(row, 2, "München")
+    grid.cell(row, 3, "ü").font = Font(name="Wingdings", size=11)
+    grid.cell(row, 4, "ü").font = Font(name="Arial", size=11)
+    for column in range(5, 31):
+        grid.cell(row, column, f"{row}.{column}")
+grid.cell(101, 30).value = "END_ZZ"
+grid_book.save(root / "dense-grid.xlsx")

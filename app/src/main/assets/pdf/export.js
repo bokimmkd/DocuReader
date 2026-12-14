@@ -90,30 +90,98 @@
    }
    const template=sheet.cloneNode(false);template.style.width=width+'px';
    const savedColumns=Array.from(sheet.children).filter(n=>n.tagName==='COLGROUP');
-   if(savedColumns.length)savedColumns.forEach(n=>template.appendChild(n.cloneNode(true)));
-   else {
-    const columns=Array.from(sheet.rows).find(r=>r.getBoundingClientRect().height>0&&Array.from(r.cells).every(c=>c.colSpan===1));
-    if(columns){const cg=document.createElement('colgroup');for(const cell of columns.cells){const col=document.createElement('col');col.style.width=cell.offsetWidth+'px';cg.appendChild(col);}template.appendChild(cg);}
-   }
-   // Retain worksheet headers on every page; the paginated body excludes THEAD.
-   if(sheet.tHead)template.appendChild(sheet.tHead.cloneNode(true));
-   const pagePixels=(doc.internal.pageSize.getHeight()-20)*fitWidth/(doc.internal.pageSize.getWidth()-20);
-   const maximum=pagePixels-16;
-   holder.replaceChildren();let box=null,table=null,body=null;const pages=[];
-   function page(){box=document.createElement('div');box.className='wreader-pdf-page';box.style.width=fitWidth+'px';table=template.cloneNode(true);body=document.createElement('tbody');table.appendChild(body);box.appendChild(table);holder.appendChild(box);pages.push(box);}
-   page();
-   for(const group of groups){
-    const nodes=group.map(r=>r.cloneNode(true));nodes.forEach(n=>body.appendChild(n));
-    if(box.getBoundingClientRect().height>maximum){
-     nodes.forEach(n=>n.remove());if(!body.rows.length)throw Error('A table row is too tall for one PDF page. Use Print and choose Save as PDF.');
-     page();nodes.forEach(n=>body.appendChild(n));
-     if(box.getBoundingClientRect().height>maximum)throw Error('A merged table row is too tall for one PDF page. Use Print and choose Save as PDF.');
+   // For wide, text-only Excel grids paint the cells in source order. Canvas
+   // paint order (positioned spans, wrapped headers) is not reading order.
+   // Keep the existing HTML renderer for images, rich content and row spans.
+   function paintGrid(){
+    if(!sheet.matches('table.sheet[data-preserve-columns]')||
+       savedColumns.length!==1||savedColumns[0].children.length<20||
+       sheet.querySelector('img,svg,canvas,td[rowspan]:not([rowspan="1"])'))return false;
+    const col=Array.from(savedColumns[0].children,c=>parseFloat(c.style.width));
+    if(col.some(x=>!(x>0)))return false;
+    const sheetWidth=col.reduce((a,b)=>a+b,0);
+    const rgb=s=>(s.match(/\d+/g)||[]).slice(0,3).map(Number);
+    const rows=[];let height=0;
+    // Measure with the embedded fonts, not the device font or reader zoom.
+    for(const tr of rowList){
+     const cells=[];let h=Math.max(26,parseFloat(tr.style.height)||0),i=0,x=0;
+     for(const td of tr.cells){
+      if(td.tagName==='TH')continue;
+      const w=col.slice(i,i+td.colSpan).reduce((a,b)=>a+b,0);
+      i+=td.colSpan;
+      const css=getComputedStyle(td),text=td.textContent;
+      const size=parseFloat(css.fontSize);
+      const style=(Number(css.fontWeight)>=600?'bold':'')+(css.fontStyle==='italic'?'italic':'')||'normal';
+      // The font walker wraps a symbol-only value in one span.
+      if(td.children.length && (td.children.length!==1||td.firstElementChild.textContent!==text))return false;
+      const family=td.children.length?td.firstElementChild.style.fontFamily:'WReaderSans';
+      if(!families.includes(family)||w<12||!Number.isFinite(size)||/[\u0590-\u08ff]/.test(text))return false;
+      const face=family==='WReaderSans'?style:'normal';
+      doc.setFont(family,face);doc.setFontSize(size);
+      const lines=text?text.replace(/\r\n?/g,'\n').split('\n').flatMap(line=>
+       line?doc.splitTextToSize(line,(w-10)/doc.internal.scaleFactor):['']):[];
+      if(lines.join('').replace(/\s/g,'')!==text.replace(/\s/g,'')||
+         lines.some(line=>doc.getTextWidth(line)*doc.internal.scaleFactor>w-7))return false;
+      h=Math.max(h,lines.length*size*1.35+8);
+      const align=css.textAlign==='center'?'center':css.textAlign==='right'?'right':'left';
+      cells.push({x,w,align,lines,size,family,face,color:rgb(css.color),
+       bg:css.backgroundColor.startsWith('rgba(')?null:rgb(css.backgroundColor)});
+      x+=w;
+     }
+     if(i!==col.length)return false;
+     rows.push({cells,h});height+=h;
     }
+    const pw=doc.internal.pageSize.getWidth()-20,ph=doc.internal.pageSize.getHeight()-20;
+    const scale=Math.min(pw/Math.max(sheetWidth,data.width),data.fitSheetToPage?ph/(height+2):Infinity);
+    if(!rows.length||pw/scale>8192||rows.some(r=>r.h*scale>ph))return false;
+    doc.setLineWidth(.55*scale);doc.setDrawColor(166,178,195);
+    let y=10;
+    for(const row of rows){
+     const h=row.h*scale;
+     if(y+h>ph+10){doc.addPage();y=10;}
+     for(const c of row.cells){
+      const x=10+c.x*scale,w=c.w*scale;
+      if(c.bg)doc.setFillColor(...c.bg);
+      doc.rect(x,y,w,h,c.bg?'FD':'S');
+      if(!c.lines.length)continue;
+      doc.setFont(c.family,c.face);doc.setFontSize(c.size*scale*doc.internal.scaleFactor);
+      doc.setTextColor(...c.color);
+      const tx=x+(c.align==='center'?w/2:c.align==='right'?w-5*scale:5*scale);
+      const step=c.size*scale*1.35;
+      let ty=y+(h-step*c.lines.length)/2+c.size*scale;
+      for(const line of c.lines){if(line)doc.text(line,tx,ty,{align:c.align});ty+=step;}
+     }
+     y+=h;
+    }
+    return true;
    }
-   // One continuous paint preserves jsPDF's page index, fonts and margin transforms.
-   // Empty space after each complete group aligns the next table with the next printable page.
-   pages.forEach((p,n)=>{if(n<pages.length-1)p.style.height=pagePixels+'px';});
-   await doc.html(holder,options);
+   if(!paintGrid()){
+    doc.setFont('WReaderSans','normal');doc.setFontSize(16);
+    if(savedColumns.length)savedColumns.forEach(n=>template.appendChild(n.cloneNode(true)));
+    else {
+     const columns=Array.from(sheet.rows).find(r=>r.getBoundingClientRect().height>0&&Array.from(r.cells).every(c=>c.colSpan===1));
+     if(columns){const cg=document.createElement('colgroup');for(const cell of columns.cells){const col=document.createElement('col');col.style.width=cell.offsetWidth+'px';cg.appendChild(col);}template.appendChild(cg);}
+    }
+    // Retain worksheet headers on every page; the paginated body excludes THEAD.
+    if(sheet.tHead)template.appendChild(sheet.tHead.cloneNode(true));
+    const pagePixels=(doc.internal.pageSize.getHeight()-20)*fitWidth/(doc.internal.pageSize.getWidth()-20);
+    const maximum=pagePixels-16;
+    holder.replaceChildren();let box=null,table=null,body=null;const pages=[];
+    function page(){box=document.createElement('div');box.className='wreader-pdf-page';box.style.width=fitWidth+'px';table=template.cloneNode(true);body=document.createElement('tbody');table.appendChild(body);box.appendChild(table);holder.appendChild(box);pages.push(box);}
+    page();
+    for(const group of groups){
+     const nodes=group.map(r=>r.cloneNode(true));nodes.forEach(n=>body.appendChild(n));
+     if(box.getBoundingClientRect().height>maximum){
+      nodes.forEach(n=>n.remove());if(!body.rows.length)throw Error('A table row is too tall for one PDF page. Use Print and choose Save as PDF.');
+      page();nodes.forEach(n=>body.appendChild(n));
+      if(box.getBoundingClientRect().height>maximum)throw Error('A merged table row is too tall for one PDF page. Use Print and choose Save as PDF.');
+     }
+    }
+    // One continuous paint preserves jsPDF's page index, fonts and margin transforms.
+    // Empty space after each complete group aligns the next table with the next printable page.
+    pages.forEach((p,n)=>{if(n<pages.length-1)p.style.height=pagePixels+'px';});
+    await doc.html(holder,options);
+   }
   }else await doc.html(holder,options);
   const bytes=new Uint8Array(doc.output('arraybuffer'));
   if(bytes.length>64*1024*1024)throw Error('The PDF exceeds the 64 MB export limit.');
