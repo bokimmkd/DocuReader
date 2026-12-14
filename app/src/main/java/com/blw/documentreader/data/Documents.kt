@@ -115,9 +115,13 @@ class DocumentStore(private val context: Context) {
         if (uri.scheme != "content" || uri.authority != "${context.packageName}.files") return false
         val name = uri.lastPathSegment ?: return false
         if (!name.matches(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}[.][a-z0-9]+"))) return false
-        val file = File(context.filesDir, "library/$name")
+        // Android can alias /data/user/0 and /data/data. Resolve the app root
+        // first, then require the exact child path and provider URI.
+        val library = File(context.filesDir.canonicalFile, "library")
+        val file = File(library, name)
+        if (!file.isFile || file.canonicalFile != file) return false
         val expected = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-        if (expected != uri || !file.isFile || file.canonicalFile != file.absoluteFile) return false
+        if (expected.toString() != entry.uri) return false
         return file.delete()
     }
 
