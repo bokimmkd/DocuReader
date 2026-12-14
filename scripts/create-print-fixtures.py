@@ -18,7 +18,7 @@ for i in range(2,151):ws.append(['Item '+str(i),i,2.50,i*2.50,'Paid','Табел
 ws['A150']='EXCEL_END';ws['C2'].number_format='$0.00'
 for col in 'ABCDEF':ws.column_dimensions[col].width=16
 wb.create_sheet('Do not print')['A1']='OTHER_SHEET_NOT_SELECTED'
-wb.create_sheet('Too large')['A801']='TRUNCATED_END'
+wb.create_sheet('Too large')['A5001']='TRUNCATED_END'
 wb.save(root/'excel.xlsx')
 # Regression: a real wide invoice-like worksheet must fit all 12 columns
 # in both portrait and landscape PDFs without falling back to Print.
@@ -59,3 +59,37 @@ invoice.merge_cells('A43:L43');invoice['A43']='INVOICE_LAYOUT_END'
 invoice_book.save(root/'layout-invoice.xlsx')
 (root/'text.txt').write_text('TXT_START <tag> Кирилица\n'+'\n'.join('Line '+str(i)+' Македонски текст' for i in range(150))+'\nMath ∈ ∉ ∪ ∩ ⊂ ≤ ≥ ℕ π Ω ∞\nTXT_END Крај',encoding='utf-8')
 print('Print fixtures created')
+
+# Valid namespaced workbook with cached formula values and hidden content.
+from zipfile import ZipFile, ZIP_DEFLATED
+from xml.etree import ElementTree as ET
+book=Workbook()
+book.active.title='Internal'
+book.active['A1']='PRIVATE_SHEET'
+book.active.sheet_state='veryHidden'
+sheet=book.create_sheet('Customer')
+book.active=1
+sheet['A1']='=1/4'
+sheet['A2']='=1-1'
+sheet['A1'].number_format=sheet['A2'].number_format='0%'
+sheet['B1']='PRIVATE_COLUMN'
+sheet.column_dimensions['B'].hidden=True
+sheet['A3']='PRIVATE_ROW'
+sheet.row_dimensions[3].hidden=True
+sheet['B4']='PRIVATE_MERGE'
+sheet.merge_cells('B4:C4')
+sheet['A801']='VISIBLE_END'
+book.save(root/'mixed-base.xlsx')
+ns='{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+with ZipFile(root/'mixed-base.xlsx') as source, ZipFile(root/'mixed.xlsx','w',ZIP_DEFLATED) as target:
+    for name in source.namelist():
+        data=source.read(name)
+        if name in ('xl/workbook.xml','xl/worksheets/sheet2.xml'):
+            xml=ET.fromstring(data)
+            if name.endswith('sheet2.xml'):
+                for cell in xml.iter(ns+'c'):
+                    if cell.get('r') in ('A1','A2'):
+                        cell.find(ns+'v').text='0.25' if cell.get('r')=='A1' else '0'
+            data=ET.tostring(xml,encoding='utf-8')
+        target.writestr(name,data)
+(root/'mixed-base.xlsx').unlink()

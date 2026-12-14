@@ -8,7 +8,10 @@ const content = document.getElementById('content');
 const sheetbar = document.getElementById('sheetbar');
 const sheetSelect = document.getElementById('sheet');
 const notice = document.getElementById('notice');
-const MAX_SHEET_ROWS = 800, MAX_SHEET_COLS = 90;
+// Bound DOM size, allowing tall narrow sheets to use the same budget as wide ones.
+const MAX_CELLS = 72000, MAX_ROWS = 5000, MAX_COLS = 180;
+const paging = document.createElement('div');
+sheetbar.appendChild(paging);
 
 function message(value) { status.textContent = value; status.hidden = false; }
 function info(value) { notice.hidden = false; notice.textContent = value; }
@@ -102,16 +105,15 @@ function styledCell(td, cell) {
     }
 }
 function formatCell(cell) {
-    const value = cell.value;
+    let value = cell.value;
+    // ExcelJS omits falsy results from the value object. Read the result accessor directly.
+    if (cell.type === ExcelJS.ValueType.Formula) {
+        value = cell.result;
+        if (value == null) return 'Not calculated';
+    }
     if (value == null) return '';
-    if (value instanceof Date) return value.toLocaleDateString();
+    if (value instanceof Date) return value.toLocaleDateString(undefined,{timeZone:'UTC'});
     if (typeof value === 'object') {
-        if ('result' in value) {
-            if (value.result === undefined || value.result === null) {
-                return '= ' + (value.formula || value.sharedFormula || 'Formula (not calculated)');
-            }
-            return String(value.result);
-        }
         if (value.richText) return value.richText.map(part => part.text || '').join('');
         if (value.text) return String(value.text);
         if (value.hyperlink) return String(value.text || value.hyperlink);
@@ -142,29 +144,55 @@ function bounds(address) {
     }
     const a=one(parts[0]),b=one(parts[1] || parts[0]);return {r:a[0],c:a[1],rows:b[0]-a[0]+1,cols:b[1]-a[1]+1};
 }
-function renderSheet(ws) {
+function renderSheet(ws, rowStart=1, colStart=1) {
     if (activeSheet != null) sheetViews.set(activeSheet, {zoom:targetZoom(content), x:viewport.scrollLeft, y:window.scrollY});
     activeSheet = ws.id;
     content.style.zoom='1';
     content.textContent='';
-    state.truncated = ws.rowCount > MAX_SHEET_ROWS || ws.columnCount > MAX_SHEET_COLS;
-    const extent = ws.dimensions || {top:1,left:1,bottom:ws.rowCount,right:ws.columnCount};
-    const nRows=Math.min(Math.max(ws.rowCount,1),MAX_SHEET_ROWS);
-    const nCols=Math.min(Math.max(ws.columnCount,1),MAX_SHEET_COLS);
-    if (ws.rowCount>MAX_SHEET_ROWS || ws.columnCount>MAX_SHEET_COLS) info('Large sheet: showing first '+nRows+' rows and '+nCols+' columns, to limit memory use.');
-    const merges=new Map(),hidden=new Set();
+    const totalRows=Math.max(1,ws.rowCount), totalCols=Math.max(1,ws.columnCount);
+    const step=Math.min(MAX_ROWS, Math.floor(MAX_CELLS/Math.min(totalCols, MAX_COLS)));
+    const nRows=Math.min(totalRows,rowStart+step-1), nCols=Math.min(totalCols,colStart+MAX_COLS-1);
+    state.truncated = totalRows>step || totalCols>MAX_COLS;
+    paging.replaceChildren();
+    if (state.truncated) {
+        const move=(r,c)=>{escapeNotice();renderSheet(ws,r,c);window.scrollTo(0,0);viewport.scrollLeft=0;};
+        function range(label,start,end,total,size,go) {
+            if(total<=size)return;
+            const line=document.createElement('div');
+            for (const dir of [-1,1]) {
+                const button=document.createElement('button');
+                button.textContent=dir<0?'Previous':'Next';
+                button.disabled=dir<0?start===1:end===total;
+                button.onclick=()=>go(start+dir*size);
+                line.appendChild(button);
+                if(dir<0) line.append(' '+label+' '+start+'–'+end+' of '+total+' ');
+            }
+            paging.appendChild(line);
+        }
+        range('Rows',rowStart,nRows,totalRows,step,r=>move(r,colStart));
+        range('Columns',colStart,nCols,totalCols,MAX_COLS,c=>move(rowStart,c));
+        paging.append('Partial preview. Printing and PDF export are disabled.');
+    }
+    info('Formula results use cached values. Formulas are not recalculated.');
+    const rows=[], cols=[], rendered=new Map();
+    for(let r=rowStart;r<=nRows;r++) if(!ws.findRow(r)?.hidden)rows.push(r);
+    for(let c=colStart;c<=nCols;c++) if(!ws.getColumn(c).hidden)cols.push(c);
+    const merges=new Map(), hidden=new Set();
     for (const ref of (ws.model.merges || [])) {
         const v=bounds(ref);
-        if(!v.r||!v.c)continue;
-        merges.set(v.r+':'+v.c,v);
-        for(let r=v.r;r<v.r+v.rows;r++)for(let c=v.c;c<v.c+v.cols;c++){
-            if(r!==v.r || c!==v.c)hidden.add(r+':'+c);
-        }
+        if(!v.r||!v.c||v.r>nRows||v.c>nCols||v.r+v.rows<=rowStart||v.c+v.cols<=colStart)continue;
+        const rr=rows.filter(r=>r>=v.r && r<v.r+v.rows);
+        const cc=cols.filter(c=>c>=v.c && c<v.c+v.cols);
+        if(!rr.length||!cc.length)continue;
+        // Never let a visible slave expose a hidden or off-screen master.
+        const key=rr[0]+':'+cc[0];
+        merges.set(key,{rows:rr.length,cols:cc.length,blank:rr[0]!==v.r||cc[0]!==v.c});
+        for(const r of rr)for(const c of cc)if(r!==rr[0]||c!==cc[0])hidden.add(r+':'+c);
     }
     const table=document.createElement('table');table.className='sheet';
     const thead=document.createElement('thead'),heading=document.createElement('tr');
     const corner=document.createElement('th');corner.className='rowhead';heading.appendChild(corner);
-    for(let c=1;c<=nCols;c++){
+    for(const c of cols){
         let n=c, label='';
         do {n--;label=String.fromCharCode(65+n%26)+label;n=Math.floor(n/26);} while(n>0);
         const th=document.createElement('th');th.textContent=label;
@@ -174,16 +202,17 @@ function renderSheet(ws) {
     }
     thead.appendChild(heading);table.appendChild(thead);
     const tbody=document.createElement('tbody');
-    for(let r=1;r<=nRows;r++){
+    for(const r of rows){
         const row=document.createElement('tr');
         const th=document.createElement('th');th.className='rowhead';th.textContent=r;row.appendChild(th);
         const worksheetRow=ws.getRow(r);
         if(worksheetRow.height)row.style.height=Math.min(worksheetRow.height*1.35,250)+'px';
-        for(let c=1;c<=nCols;c++){
+        for(const c of cols){
             const key=r+':'+c;if(hidden.has(key))continue;
             const cell=ws.getCell(r,c),td=document.createElement('td');
             td.dataset.sheetColumn=String(c);
-            td.textContent=formatCell(cell);styledCell(td,cell);
+            if(!merges.get(key)?.blank){td.textContent=formatCell(cell);styledCell(td,cell);}
+            rendered.set(key,td);
             if(merges.has(key)){
                 const merged=merges.get(key);
                 td.rowSpan=Math.min(merged.rows,nRows-r+1);
@@ -202,10 +231,7 @@ function renderSheet(ws) {
             if (!im || !im.buffer || !drawing.range || !drawing.range.tl) continue;
             const cellRow=Math.floor(drawing.range.tl.nativeRow)+1;
             const cellCol=Math.floor(drawing.range.tl.nativeCol)+1;
-            const tr=tbody.children[cellRow-1];
-            const td=tr&&Array.from(tr.querySelectorAll('td')).find(cell=>{
-                const start=Number(cell.dataset.sheetColumn);return cellCol>=start&&cellCol<start+cell.colSpan;
-            });
+            const td=rendered.get(cellRow+':'+cellCol);
             if (!td)continue;
             const bytes=new Uint8Array(im.buffer);
             const url=URL.createObjectURL(new Blob([bytes],{type:'image/'+(im.extension==='jpg'?'jpeg':im.extension||'png')}));
@@ -229,7 +255,32 @@ async function loadExcel(bytes) {
     // image targets. Normalize equivalent valid OOXML in memory; the source
     // file is untouched and external relationships are never fetched.
     const zip=await window.JSZip.loadAsync(bytes);let normalized=false;
+    // ExcelJS dispatches on literal element names. Canonicalize equivalent
+    // SpreadsheetML prefixes using the namespace URI, preserving extensions.
+    const mainNS='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+    const relNS='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
     for(const part of Object.values(zip.files)){
+        if(/^xl\/(workbook|styles|sharedStrings|worksheets\/[^/]+)\.xml$/.test(part.name)){
+            const raw=await part.async('string');
+            if(raw.includes(mainNS)){
+                const prefixUsed=/xmlns:[\w.-]+\s*=\s*['"]http:\/\/schemas\.openxmlformats\.org\/spreadsheetml\/2006\/main['"]/.test(raw);
+                const relAlias=part.name==='xl/workbook.xml' && raw.includes(relNS) && !raw.includes('xmlns:r=');
+                if(prefixUsed||relAlias){
+                    const xml=new DOMParser().parseFromString(raw,'application/xml');
+                    if(xml.documentElement.namespaceURI!==mainNS)throw Error('Invalid spreadsheet XML.');
+                    for(const node of Array.from(xml.getElementsByTagNameNS(mainNS,'*'))){
+                        const out=xml.createElementNS(mainNS,node.localName);
+                        for(const attr of Array.from(node.attributes)){
+                            if(attr.namespaceURI==='http://www.w3.org/2000/xmlns/' && (attr.value===mainNS||attr.value===relNS))continue;
+                            out.setAttributeNS(attr.namespaceURI,attr.namespaceURI===relNS?'r:'+attr.localName:attr.name,attr.value);
+                        }
+                        while(node.firstChild)out.appendChild(node.firstChild);
+                        node.parentNode.replaceChild(out,node);
+                    }
+                    zip.file(part.name,new XMLSerializer().serializeToString(xml));normalized=true;
+                }
+            }
+        }
         if(/^xl\/drawings\/[^/]+\.xml$/.test(part.name)){
             const drawing=new DOMParser().parseFromString(await part.async('string'),'application/xml');let changed=false;
             for(const [ns,prefix] of [['http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing','xdr'],['http://schemas.openxmlformats.org/drawingml/2006/main','a']]){
@@ -264,20 +315,21 @@ async function loadExcel(bytes) {
     const workbook=new ExcelJS.Workbook();
     await workbook.xlsx.load(bytes.buffer);
     state.workbook=workbook;
-    if(!workbook.worksheets.length)throw Error('This spreadsheet has no worksheets.');
+    const visible=workbook.worksheets.filter(ws=>ws.state==='visible'||!ws.state);
+    if(!visible.length)throw Error('This spreadsheet has no visible worksheets.');
     sheetSelect.textContent='';
-    workbook.worksheets.forEach(ws=>{
+    visible.forEach(ws=>{
         const op=document.createElement('option');op.value=String(ws.id);op.textContent=ws.name;sheetSelect.appendChild(op);
     });
     sheetbar.hidden=false;
     sheetSelect.onchange=function() {
         escapeNotice();
-        const sheet=workbook.getWorksheet(Number(sheetSelect.value));
+        const sheet=visible.find(ws=>ws.id===Number(sheetSelect.value));
         if(sheet)renderSheet(sheet);
     };
-    sheetSelect.value=String(workbook.worksheets[0].id);
-    renderSheet(workbook.worksheets[0]);
-    info('Formula results use workbook cached values; formulas are not recalculated.');
+    sheetSelect.value=String(visible[0].id);
+    renderSheet(visible[0]);
+
 }
 async function loadWord(bytes) {
     if(!window.docx || !window.JSZip)throw Error('Word renderer bundle is not available.');

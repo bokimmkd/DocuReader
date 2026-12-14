@@ -91,4 +91,36 @@ class AttachmentRetentionTest {
             assertEquals(before, library.listFiles()?.map { it.name }?.toSet().orEmpty())
         } finally { original.delete() }
     }
+
+    @Test fun onlyUnreferencedTemporaryCopiesCanExpire() {
+        val store = DocumentStore(context)
+        val original = File(context.filesDir,"library/expiry.txt").apply { parentFile!!.mkdirs(); writeText("Keep") }
+        val source = FileProvider.getUriForFile(context, "${context.packageName}.files", original)
+        val copy = store.keepOffline(source, original.name)
+        val temp = DocumentEntry(copy.toString(),original.name,"TXT",temporaryCopy=true)
+        assertFalse(store.discardTemporary(temp.copy(savedLocally=true),emptySet()))
+        assertFalse(store.discardTemporary(temp.copy(favorite=true),emptySet()))
+        assertFalse(store.discardTemporary(temp,setOf(temp.uri)))
+        assertFalse(store.discardTemporary(temp.copy(uri=source.toString()),emptySet()))
+        assertTrue(store.discardTemporary(temp,emptySet()))
+        assertEquals("Keep",original.readText())
+        original.delete()
+    }
+
+    @Test fun readingStateSurvivesUriChange() {
+        fun hash(uri: String) = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(uri.toByteArray()).joinToString("") { "%02x".format(it) }
+        val from = "content://test/old"
+        val to = "content://test/new"
+        val a = hash(from)
+        val b = hash(to)
+        for (file in listOf("pdf-reading","book-reader")) {
+            val prefs = context.getSharedPreferences(file,0)
+            prefs.edit().putString("marks-$a","1,3").putString("marks-$b","3,5").putFloat("position-$a",.6f).apply()
+            DocumentStore(context).copyReadingState(from,to)
+            assertEquals("1,3,5",prefs.getString("marks-$b",null))
+            if (file == "book-reader") assertEquals(.6f,prefs.getFloat("position-$b",0f),.001f)
+            prefs.edit().remove("marks-$a").remove("marks-$b").remove("position-$a").remove("position-$b").apply()
+        }
+    }
 }

@@ -35,7 +35,6 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
     private val store = DocumentStore(appContext)
     var recentDays by mutableStateOf(store.recentDays()); private set
     var recent by mutableStateOf(store.load()); private set
-    init { store.save(recent) }
     var libraryState by mutableStateOf(LibraryState(
         savedState["library.type"] ?: "All", savedState["library.search"] ?: "",
         savedState["library.category"] ?: "All categories", savedState["library.tag"] ?: "All tags",
@@ -69,9 +68,25 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
             } finally { checking.remove(doc.uri) }
         }
     }
+    // Keep temporary-copy ownership until pruning, even across a process restart.
+    private fun persistEntries() = store.save(recent, keepUntilRefresh = true)
+    private fun releaseExpired(entries: List<DocumentEntry>) {
+        val candidates = entries.filter { it.temporaryCopy && !it.isSaved }
+        if (candidates.isEmpty()) return
+        val protected = (recent + removed.map { it.second } + listOfNotNull(current))
+            .flatMap { it.sourceUris + it.uri }.toSet()
+        viewModelScope.launch(Dispatchers.IO) {
+            candidates.forEach { runCatching { store.discardTemporary(it, protected) } }
+        }
+    }
     fun refreshAvailability() {
         val kept = recent.filter { it.isSaved || it.isRecent(days = recentDays) || it.uri == current?.uri }
-        if (kept != recent) { recent = kept; store.save(recent) }
+        if (kept != recent) {
+            val expired = recent - kept.toSet()
+            recent = kept
+            persistEntries()
+            releaseExpired(expired)
+        }
         availabilityEpoch++
     }
     fun addCategory(value: String) {
@@ -83,25 +98,25 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
     fun deleteCategory(value: String) {
         recent = recent.map { if (it.category == value) it.copy(category = "Uncategorized") else it }
         current = current?.let { c -> recent.find { it.uri == c.uri } ?: c }
-        categories = categories.filterNot { it == value }; store.categories(categories); store.save(recent)
+        categories = categories.filterNot { it == value }; store.categories(categories); persistEntries()
         if (libraryState.category == value) libraryState(libraryState.copy(category = "All categories"))
         report("Category removed. Files are unchanged.")
     }
     fun bulk(uris: Set<String>, category: String? = null, tags: String? = null, removeTags: Boolean = false) {
         category?.let(::addCategory)
         recent = LibraryActions.change(recent, uris, category, tags, removeTags)
-        current = current?.let { c -> recent.find { it.uri == c.uri } ?: c }; store.save(recent)
+        current = current?.let { c -> recent.find { it.uri == c.uri } ?: c }; persistEntries()
         report("Updated ${uris.size} document(s). Active Library filters are kept.")
     }
     fun removeEntries(uris: Set<String>) {
         removed = recent.mapIndexedNotNull { i, d -> if (d.uri in uris) i to d else null }
-        recent = recent.filterNot { it.uri in uris }; store.save(recent)
+        recent = recent.filterNot { it.uri in uris }; persistEntries()
         report("Removed ${removed.size} document(s) from Library. Original files unchanged.")
     }
     fun undoRemoval() {
         val list = recent.toMutableList()
         removed.forEach { (i, d) -> if (list.none { it.uri == d.uri }) list.add(i.coerceAtMost(list.size), d) }
-        removed = emptyList(); recent = list; store.save(recent); report("Library removal undone.")
+        removed = emptyList(); recent = list; persistEntries(); report("Library removal undone.")
     }
     fun relink(doc: DocumentEntry, uri: Uri) {
         viewModelScope.launch {
@@ -109,8 +124,10 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
                 val type = withContext(Dispatchers.IO) { DocumentTypes.detect(appContext, uri, DocumentTypes.displayName(appContext, uri)) }
                 require(type == doc.type) { "Choose another ${doc.type} file." }
                 require(recent.none { it.uri == uri.toString() && it.uri != doc.uri }) { "That file is already in Library." }
+                require(recent.any { it.uri == doc.uri }) { "Library entry removed." }
+                store.copyReadingState(doc.uri, uri.toString())
                 recent = recent.map { if (it.uri == doc.uri) it.copy(uri = uri.toString(), savedLocally = false, temporaryCopy = false, inLibrary = true, addedAt = maxOf(1L, it.addedAt)) else it }
-                unavailable.remove(doc.uri); unavailable.remove(uri.toString()); store.save(recent)
+                unavailable.remove(doc.uri); unavailable.remove(uri.toString()); persistEntries()
                 report("File located. Name, category, tags and favorite are kept.")
             } catch (cancel: CancellationException) { throw cancel }
             catch (ex: Exception) { report(ex.message ?: "Could not locate file.") }
@@ -160,8 +177,10 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
     }
     fun clearRecent() {
         // Clearing history must not discard separately starred documents.
-        recent = recent.filter { it.isSaved }.map { it.copy(openedAt = 0L, lastPage = 0) }
-        store.save(recent)
+        val expired = recent.filterNot { it.isSaved }
+        recent = recent.filter { it.isSaved }.map { it.copy(openedAt = 0L) }
+        persistEntries()
+        releaseExpired(expired)
     }
     fun favorite(doc: DocumentEntry) {
         if (!doc.favorite && !doc.savedLocally) {
@@ -170,7 +189,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
         }
         recent = recent.map { if (it.uri == doc.uri) it.copy(favorite = !it.favorite, inLibrary = true) else it }
         current = current?.let { c -> recent.find { it.uri == c.uri } ?: c }
-        store.save(recent)
+        persistEntries()
     }
     fun updateLibraryInfo(doc: DocumentEntry, category: String, tags: String) {
         updateDocumentInfo(doc, doc.name, category, tags)
@@ -185,7 +204,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
         recent = recent.map { if (it.uri == doc.uri) it.copy(name = fileName, category = label, tags = keywords) else it }
         current = current?.let { if (it.uri == doc.uri) it.copy(name = fileName, category = label, tags = keywords) else it }
         if (current?.uri == doc.uri) officeName = fileName
-        store.save(recent)
+        persistEntries()
         message = "Document saved."
         return true
     }
@@ -215,12 +234,13 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
                     original?.category ?: "Uncategorized", original?.tags ?: "", true, System.currentTimeMillis(),
                     (original?.sourceUris.orEmpty() + withContext(Dispatchers.IO) { store.sourceKeys(uri) }).distinct(), inLibrary = true
                 )
+                store.copyReadingState(original?.uri ?: uri.toString(), newEntry.uri)
                 recent = listOf(newEntry) + recent.filter {
                     it.uri != newEntry.uri && it.uri != uri.toString() && it.uri != original?.uri
                 }
                 current = current?.let { c -> if (c.uri == original?.uri || c.uri == uri.toString()) newEntry else c }
                 unavailable.remove(newEntry.uri)
-                store.save(recent)
+                persistEntries()
                 if (reveal) libraryReveal++
                 message = "Saved locally. Available offline in Library."
             } catch (ex: Exception) {
@@ -237,7 +257,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
             existing?.category ?: source?.category ?: "Uncategorized", existing?.tags ?: source?.tags ?: "",
             existing?.savedLocally ?: false, existing?.addedAt?.takeIf { it > 0L } ?: System.currentTimeMillis())
         recent = listOf(record) + recent.filterNot { it.uri == record.uri }
-        store.save(recent); libraryReveal++; message = "PDF saved to Library."
+        persistEntries(); libraryReveal++; message = "PDF saved to Library."
     }
     fun removeLibraryEntry(doc: DocumentEntry) {
         removeEntries(setOf(doc.uri))
@@ -249,7 +269,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
                 val changed = doc.copy(lastPage = page)
                 current = changed
                 recent = recent.map { if (it.uri == doc.uri) changed else it }
-                store.save(recent)
+                persistEntries()
             }
         }
     }
@@ -266,7 +286,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
                 if (request != openRequest) return@launch
                 if (migrated != null) {
                     recent = recent.map { if (it.uri == migrated.uri) it.copy(sourceUris = (it.sourceUris + keys).distinct()) else it }
-                    store.save(recent)
+                    persistEntries()
                 }
                 val existing = migrated ?: known
                 if (retainTemporary && existing?.savedLocally != true && existing?.temporaryCopy != true &&
@@ -280,7 +300,11 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
                         val saved = withContext(Dispatchers.IO) {
                             store.keepOffline(requestedUri, name, maxBytes = 128L * 1024 * 1024)
                         }
-                        if (request != openRequest) return@launch
+                        if (request != openRequest) {
+                            releaseExpired(listOf(DocumentEntry(saved.toString(), name, type, temporaryCopy = true)))
+                            return@launch
+                        }
+                        store.copyReadingState(existing?.uri ?: requestedUri.toString(), saved.toString())
                         val entry = DocumentEntry(saved.toString(), name, type,
                             existing?.favorite ?: false, existing?.lastPage ?: 0,
                             System.currentTimeMillis(), existing?.category ?: "Uncategorized",
@@ -292,7 +316,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
                             it.uri == entry.uri || it.uri == requestedUri.toString() ||
                                 (existing != null && it.uri == existing.uri)
                         }
-                        store.save(recent)
+                        persistEntries()
                     }
                 }
                 busy = false
@@ -326,7 +350,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
             )
             current = record
             recent = listOf(record) + recent.filter { it.uri != record.uri }
-            store.save(recent)
+            persistEntries()
             return
         }
         officeUri = null
@@ -344,7 +368,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
                     existing?.tags ?: "", existing?.savedLocally ?: false, existing?.addedAt ?: 0L, (existing?.sourceUris.orEmpty() + keys).distinct(), existing?.inLibrary ?: false, existing?.temporaryCopy ?: false)
                 current = record
                 recent = listOf(record) + recent.filter { it.uri != record.uri }
-                store.save(recent)
+                persistEntries()
                 pdfMatches = emptyList()
                 successfullyOpened = true
             } catch (ex: SecurityException) {
@@ -358,6 +382,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
             } finally { if (request == openRequest) busy = false }
         }
     }
+    init { refreshAvailability() }
     fun markReaderReady() { successfullyOpened = true }
     fun closeDocument() {
         openRequest++; busy = false

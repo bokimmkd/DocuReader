@@ -10,6 +10,10 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import android.print.PageRange
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 object PdfPrint {
     fun print(context: Context, uri: Uri, fileName: String, finished: () -> Unit = {}) {
@@ -24,20 +28,33 @@ object PdfPrint {
             }
             override fun onWrite(pages: Array<out PageRange>, destination: ParcelFileDescriptor,
                 cancellationSignal: CancellationSignal, callback: WriteResultCallback) {
-                try {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        ParcelFileDescriptor.AutoCloseOutputStream(destination).use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) {
-                                if (cancellationSignal.isCanceled) { callback.onWriteCancelled(); return }
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                output.write(buffer, 0, count)
+                // The framework invokes onWrite on the main thread. Close both
+                // streams on IO before reporting exactly one result on main.
+                CoroutineScope(Dispatchers.Main).launch {
+                    val success = withContext(Dispatchers.IO) {
+                        try {
+                            ParcelFileDescriptor.AutoCloseOutputStream(destination).use { output ->
+                                cancellationSignal.throwIfCanceled()
+                                context.contentResolver.openInputStream(uri)?.use { input ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    while (true) {
+                                        cancellationSignal.throwIfCanceled()
+                                        val count = input.read(buffer)
+                                        if (count < 0) break
+                                        cancellationSignal.throwIfCanceled()
+                                        output.write(buffer, 0, count)
+                                    }
+                                } ?: error("File permission expired")
                             }
-                        }
-                    } ?: error("File permission expired")
-                    callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
-                } catch (_: Exception) { callback.onWriteFailed("File unavailable. Locate it again.") }
+                            true
+                        } catch (_: Exception) { false }
+                    }
+                    when {
+                        cancellationSignal.isCanceled -> callback.onWriteCancelled()
+                        success -> callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                        else -> callback.onWriteFailed("Could not print this file. Check access and try again.")
+                    }
+                }
             }
         }, null)
     }

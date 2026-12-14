@@ -68,13 +68,13 @@ class DocumentStore(private val context: Context) {
                 item.optJSONArray("sourceUris")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(), item.optBoolean("inLibrary", true), item.optBoolean("temporaryCopy", false))
         }
     } catch (_: Exception) { emptyList() }
-    fun save(items: List<DocumentEntry>) {
+    fun save(items: List<DocumentEntry>, keepUntilRefresh: Boolean = false) {
         val out = JSONArray()
         val days = recentDays()
         val now = System.currentTimeMillis()
         // Keep saved documents and favorites independently of the history window.
         val curated = items.filter { it.isSaved }
-        val limit = (curated + items.filterNot { it in curated }.filter { it.isRecent(now, days) }).distinctBy { it.uri }
+        val limit = if (keepUntilRefresh) items.distinctBy { it.uri } else (curated + items.filterNot { it in curated }.filter { it.isRecent(now, days) }).distinctBy { it.uri }
         limit.forEach { item ->
             out.put(JSONObject().put("uri", item.uri).put("name", item.name).put("type", item.type)
                 .put("favorite", item.favorite).put("lastPage", item.lastPage).put("openedAt", item.openedAt)
@@ -83,6 +83,44 @@ class DocumentStore(private val context: Context) {
         }
         prefs.edit().putString("recent", out.toString()).apply()
     }
+    /** Copy preferences before publishing the replacement URI. Keep the old
+     * keys for the original and merge marks already present at the destination. */
+    fun copyReadingState(from: String, to: String) {
+        if (from == to) return
+        fun key(uri: String) = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(uri.toByteArray()).joinToString("") { "%02x".format(it) }
+        val old = key(from)
+        val next = key(to)
+        for (file in listOf("pdf-reading", "book-reader")) {
+            val reading = context.getSharedPreferences(file, Context.MODE_PRIVATE)
+            val editor = reading.edit()
+            val marks = reading.getString("marks-$old", "").orEmpty()
+            if (marks.isNotBlank()) {
+                val combined = (marks + "," + reading.getString("marks-$next", "").orEmpty())
+                    .split(',').filter { it.isNotBlank() }.distinct()
+                editor.putString("marks-$next", combined.joinToString(","))
+            }
+            if (file == "book-reader" && reading.contains("position-$old")) {
+                editor.putFloat("position-$next", reading.getFloat("position-$old", 0f))
+            }
+            editor.apply()
+        }
+    }
+
+    /** Only remove UUID copies created by keepOffline and explicitly marked temporary.
+     * Never ask an external provider to delete a source document. */
+    fun discardTemporary(entry: DocumentEntry, protected: Set<String>): Boolean {
+        if (!entry.temporaryCopy || entry.isSaved || entry.uri in protected) return false
+        val uri = Uri.parse(entry.uri)
+        if (uri.scheme != "content" || uri.authority != "${context.packageName}.files") return false
+        val name = uri.lastPathSegment ?: return false
+        if (!name.matches(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}[.][a-z0-9]+"))) return false
+        val file = File(context.filesDir, "library/$name")
+        val expected = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        if (expected != uri || !file.isFile || file.canonicalFile != file.absoluteFile) return false
+        return file.delete()
+    }
+
     fun recentDays() = prefs.getInt("recent_days", DocumentEntry.DEFAULT_RECENT_DAYS)
         .takeIf { it in DocumentEntry.RECENT_DAYS_RANGE } ?: DocumentEntry.DEFAULT_RECENT_DAYS
     fun setRecentDays(days: Int) {

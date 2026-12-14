@@ -135,6 +135,25 @@ class DirectPdfExportTest {
         }
     }
 
+    @Test fun visibleCachedResultsAndLastRowReachPdfSnapshot() = runBlocking {
+        ActivityScenario.launch(PrintTestActivity::class.java).use { scenario ->
+            lateinit var web: WebView
+            scenario.onActivity { a -> web = OfficeWebView.create(a, fixture("mixed.xlsx"), "Excel"); a.setContentView(web) }
+            try {
+                withTimeout(30000) { while (js(web, "window.officeReady===true") != "true") {
+                    val status = js(web, "document.getElementById('status')?.textContent")
+                    assertFalse(status, status.contains("Cannot display"))
+                    delay(150)
+                } }
+                assertEquals("1", js(web, "document.getElementById('sheet').options.length"))
+                val html = DirectPdf.officeSnapshot(web).html
+                assertFalse(html.contains("PRIVATE_"))
+                val cells = org.jsoup.Jsoup.parse(html).select("td").eachText()
+                assertTrue(cells.containsAll(listOf("25%", "0%", "VISIBLE_END")))
+            } finally { scenario.onActivity { web.destroy() } }
+        }
+    }
+
     @Test fun officeZoomIsIndependentPerWordPageAndWorksheet() = runBlocking {
         for ((name, type) in listOf("word.docx" to "Word", "excel.xlsx" to "Excel")) {
             ActivityScenario.launch(PrintTestActivity::class.java).use { scenario ->
