@@ -29,6 +29,11 @@ android {
             buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-1171723950608276/7121071338\"")
             buildConfigField("String", "ADMOB_INLINE_ID", "\"ca-app-pub-1171723950608276/1442679721\"")
             manifestPlaceholders["admobAppId"] = "ca-app-pub-1171723950608276~9122924850"
+            // Compose brings in graphics-path even when its path iterator is unused.
+            // Keep the classes visible to R8, but let it remove the unused JNI bridge.
+            optimization {
+                keepRules { ignoreFrom("androidx.graphics:graphics-path:1.0.1") }
+            }
             isMinifyEnabled = true
             ndk { debugSymbolLevel = "SYMBOL_TABLE" }
             isShrinkResources = true
@@ -59,6 +64,12 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1,DEPENDENCIES,LICENSE.md,NOTICE.md}" } }
+}
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        // The release -checkdiscard rule in proguard-rules.pro must fail if this library ever becomes reachable.
+        variant.packaging.jniLibs.excludes.add("**/libandroidx.graphics.path.so")
+    }
 }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.08.00"))
