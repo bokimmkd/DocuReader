@@ -67,7 +67,28 @@ def capture(name,require_blue=False):
   im=Image.open(out).convert('RGB');n=sum(1 for y in range(0,im.height,4) for x in range(0,im.width,4) if (lambda c:c[2]>150 and c[2]>c[0]+60 and c[2]>c[1]+40)(im.getpixel((x,y))))
   assert n>500,(name,'blank frame',n)
 def open_file(name,control='Open document'):
- tap(control);await_node('Show roots');tap('Search')
+ tap(control);await_node('Show roots')
+ # On API 33 the Recent search omits indexed PNGs. Use Downloads directly.
+ tap('Show roots')
+ tree=dump()
+ roots=[n for n in tree.iter('node') if n.get('text')=='Downloads' and n.get('resource-id')=='android:id/title']
+ if roots:
+  a,b,c,d=map(int,re.findall(r'\d+',roots[0].get('bounds')))
+  adb('shell','input','tap',str((a+c)//2),str((b+d)//2))
+ else: tap('Downloads')
+ time.sleep(1)
+ for i in range(4):
+  tree=dump()
+  node=next((n for n in tree.iter('node') if (n.get('text')==name or n.get('content-desc','').startswith(name+', ')) and n.get('resource-id')!='com.google.android.documentsui:id/search_src_text'),None)
+  if node is not None:
+   a,b,c,d=map(int,re.findall(r'\d+',node.get('bounds')))
+   if c>a and d>b:
+    adb('shell','input','tap',str((a+c)//2),str((b+d)//2));return
+  scroll=next((n for n in tree.iter('node') if n.get('scrollable')=='true'),None)
+  if not scroll: break
+  a,b,c,d=map(int,re.findall(r'\d+',scroll.get('bounds')))
+  adb('shell','input','swipe',str((a+c)//2),str(d-30),str((a+c)//2),str(b+30),'350')
+ tap('Search')
  end=time.monotonic()+15
  while time.monotonic()<end:
   field=next((n for n in dump().iter('node') if n.get('resource-id')=='com.google.android.documentsui:id/search_src_text'),None)

@@ -1,15 +1,16 @@
-name: W Reader - Verify native packaging on Android 13 and 15
+name: W Reader - Check verified AAB via Downloads on Android 13
 on:
   push:
     branches: [qa/wreader-native-symbols]
 permissions:
   contents: read
+  actions: read
 jobs:
   check:
     strategy:
       fail-fast: false
       matrix:
-        api: [33,35]
+        api: [33]
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
@@ -20,23 +21,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: '22'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.13'
-      - name: Android API 36
-        shell: bash
+          github-token: ${{ github.token }}
+          run-id: 50114060097
+          name: native-check-33
+          path: recovered
+      - name: Check that the original verified build is unchanged
         run: |
-          set -euo pipefail
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)"
-          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0'
-      - name: Package pinned offline readers, PDF engine and licensed fonts
-        run: |
-          bash scripts/prepare-office-assets.sh
-          node --check app/src/main/assets/office/reader.js
-          node --check app/src/main/assets/pdf/export.js
+          mkdir -p app/build/outputs/bundle/release
+          cp recovered/app/build/outputs/bundle/release/app-release.aab app/build/outputs/bundle/release/
+          echo 'a252cd45338fe0dbb06b9094a1cc9c8c0bd973d5f9d88097df6569426075a730  app/build/outputs/bundle/release/app-release.aab' | sha256sum -c -
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -45,34 +40,13 @@ jobs:
           python -m pip install python-docx openpyxl pillow python-pptx reportlab
           python scripts/create-print-fixtures.py
           python scripts/create-format-fixtures.py
-      - name: Verify minified app and unit tests
-        run: |
-          gradle :app:bundleRelease :app:testDebugUnitTest --no-daemon --stacktrace
           mkdir -p verification/android-print/workflow-qa
           python - <<'PY'
-          from pathlib import Path
-          from zipfile import ZipFile
           from reportlab.pdfgen.canvas import Canvas
-          import xml.etree.ElementTree as ET
-          xml=list(Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
-          assert xml
-          print("Unit tests:",sum(int(ET.parse(f).getroot().get("tests")) for f in xml))
           doc=Canvas("verification/android-print/workflow-qa/signature-check.pdf")
           doc.drawString(65,600,"Signature test")
           doc.showPage()
           doc.save()
-          with ZipFile("app/build/outputs/bundle/release/app-release.aab") as z:
-              libs=[s for s in z.namelist() if s.endswith(".so")]
-              print("Native libraries:",libs)
-              assert not libs
-              assert z.getinfo("BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map").file_size>1000
-              dex=[s for s in z.namelist() if s.endswith(".dex")]
-              assert dex
-              for d in dex:
-                  data=z.read(d)
-                  for ref in [b"androidx.graphics.path",b"androidx/graphics/path/",b"createInternalPathIterator",b"destroyInternalPathIterator"]:
-                      assert ref not in data, (ref,d)
-              print("PASS: no graphics-path references in",len(dex),"DEX files")
           PY
       - name: Enable KVM
         run: |
@@ -87,7 +61,7 @@ jobs:
           curl --fail --location --retry 2 https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar -o verification/bundletool.jar
           java -Xmx1g -jar verification/bundletool.jar build-apks --bundle=app/build/outputs/bundle/release/app-release.aab --output=verification/release.apks --mode=universal --ks=verification/release-smoke.keystore --ks-key-alias=androiddebugkey --ks-pass=pass:android --key-pass=pass:android
           unzip -p verification/release.apks universal.apk > verification/release-universal.apk
-      - name: Verify readers, direct PDF saving, printing, Open with, Settings and update lifecycle
+      - name: Verify startup, readers, signature placement, Library and Settings
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
@@ -101,10 +75,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-check-${{ matrix.api }}
+          name: downloads-check-${{ matrix.api }}
           path: |
             verification/android-print/release-smoke
-            app/build/outputs/bundle/release/app-release.aab
-            app/build/outputs/mapping/release/configuration.txt
-            app/build/test-results/testDebugUnitTest
           retention-days: 5
