@@ -1,4 +1,4 @@
-name: W Reader - Check verified AAB via Downloads on Android 13
+name: W Reader - Verify signature, Library and Settings on Android 13
 on:
   push:
     branches: [qa/wreader-native-symbols]
@@ -61,7 +61,7 @@ jobs:
           curl --fail --location --retry 2 https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar -o verification/bundletool.jar
           java -Xmx1g -jar verification/bundletool.jar build-apks --bundle=app/build/outputs/bundle/release/app-release.aab --output=verification/release.apks --mode=universal --ks=verification/release-smoke.keystore --ks-key-alias=androiddebugkey --ks-pass=pass:android --key-pass=pass:android
           unzip -p verification/release.apks universal.apk > verification/release-universal.apk
-      - name: Verify startup, readers, signature placement, Library and Settings
+      - name: Verify startup, PDF signature placement, image, Library and Settings
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}

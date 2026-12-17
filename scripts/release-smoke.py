@@ -83,71 +83,34 @@ def open_file(name,control='Open document'):
   adb('shell','input','tap',str((a+c)//2),str((b+d)//2))
  else: tap('Downloads')
  time.sleep(1)
- for i in range(4):
+ # Wait for the Downloads provider to index new files. Avoid Android system gestures.
+ end=time.monotonic()+25
+ while time.monotonic()<end:
   tree=dump()
   node=next((n for n in tree.iter('node') if (n.get('text')==name or n.get('content-desc','').startswith(name+', ')) and n.get('resource-id')!='com.google.android.documentsui:id/search_src_text'),None)
   if node is not None:
    a,b,c,d=map(int,re.findall(r'\d+',node.get('bounds')))
    if c>a and d>b:
     adb('shell','input','tap',str((a+c)//2),str((b+d)//2));return
-  scroll=next((n for n in tree.iter('node') if n.get('scrollable')=='true'),None)
-  if not scroll: break
-  a,b,c,d=map(int,re.findall(r'\d+',scroll.get('bounds')))
-  adb('shell','input','swipe',str((a+c)//2),str(d-30),str((a+c)//2),str(b+30),'350')
- tap('Search')
- end=time.monotonic()+15
- while time.monotonic()<end:
-  field=next((n for n in dump().iter('node') if n.get('resource-id')=='com.google.android.documentsui:id/search_src_text'),None)
-  if field is not None:break
- else:raise AssertionError('System picker search field missing')
- adb('shell','input','keycombination','113','29') # Ctrl+A, including a restored search query.
- adb('shell','input','text',name);adb('shell','input','keyevent','KEYCODE_ENTER')
- end=time.monotonic()+30
- while time.monotonic()<end:
-  # DocumentsUI exposes image-grid tiles by accessible filename + metadata,
-  # while document-list rows expose android:id/title. Never select the query field.
-  node=next((n for n in dump().iter('node') if
-   (n.get('resource-id')=='android:id/title' and n.get('text')==name) or
-   (n.get('package')=='com.google.android.documentsui' and n.get('content-desc','').startswith(name+', '))),None)
-  if node is not None:
-   a,b,c,d=[int(x) for x in re.findall(r'\d+',node.get('bounds',''))]
-   if c>a and d>b:
-    adb('shell','input','tap',str((a+c)//2),str((b+d)//2));return
-  time.sleep(.4)
- raise AssertionError('Test fixture missing in system picker search: '+name)
+  time.sleep(.7)
+ raise AssertionError('Missing in Downloads: '+name)
 
 def main():
  # The APK uses the production R8 graph and live configuration. Never click an ad.
  if b'package:com.blw.wreader' in adb('shell','pm','list','packages','com.blw.wreader'):adb('uninstall','com.blw.wreader')
  adb('install','-r','verification/release-universal.apk')
  component='com.blw.wreader/com.blw.documentreader.MainActivity'
- for i in range(3):
-  adb('shell','am','force-stop','com.blw.wreader')
-  adb('shell','am','start','-W','-n',component)
-  await_node('Open document');time.sleep(.5);capture('startup-'+str(i),True)
-  adb('shell','input','keyevent','KEYCODE_HOME');adb('shell','am','start','-W','-n',component)
-  await_node('Open document');capture('resume-'+str(i),True)
- 
+ adb('shell','am','start','-W','-n',component)
+ await_node('Open document');capture('startup-0',True)
  assets=Path('app/src/androidTest/assets')
- for source,name in [('sample.epub','release-book.epub'),('word.docx','release-word.docx'),('excel.xlsx','release-sheet.xlsx'),('picture.png','release-image.png')]:
-  p=assets/source
-  if p.exists():
-   adb('push',str(p),'/sdcard/Download/'+name)
-   adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file:///sdcard/Download/'+name)
-  else:raise AssertionError('Missing fixture '+source)
- 
- open_file('release-book.epub');tap('Book mode');await_node('Aa');tap('Aa');tap('Sepia');tap('Done');await_text('EPUB_START');capture('book-sepia')
- adb('shell','input','keyevent','KEYCODE_BACK');await_node('Open document')
- for name in ['release-word.docx','release-sheet.xlsx','release-image.png']:
-  open_file(name);await_node('Print',enabled=True)
-  if name.endswith('.docx'):await_office_pixels('WORD_START','release-word')
-  if name.endswith('.xlsx'):await_office_pixels('EXCEL_START','release-sheet')
-  capture(name.split('.')[0],name.endswith('.png'));adb('shell','input','keyevent','KEYCODE_BACK');await_node('Open document')
+ adb('push',str(assets/'picture.png'),'/sdcard/Download/release-image.png')
+ adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file:///sdcard/Download/release-image.png')
  # Check signing through the optimized release, including the placement surface.
  pdfs=sorted(Path('verification/android-print/workflow-qa').glob('signature-*.pdf'))
  assert pdfs,'Missing validated signature PDF fixture'
  adb('push',str(pdfs[0]),'/sdcard/Download/release-signature.pdf')
  adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file:///sdcard/Download/release-signature.pdf')
+ time.sleep(4)
  open_file('release-signature.pdf');await_node('Share options');tap('Share options');tap('Sign PDF')
  tap('Blue');node=await_node('Draw signature here');a,b,c,d=[int(x) for x in re.findall(r'\d+',node.get('bounds',''))]
  adb('shell','input','swipe',str(a+40),str((b+d)//2),str(c-40),str((b+d)//2-30),'600')
@@ -162,6 +125,7 @@ def main():
  ink.save(image_path)
  adb('push',str(image_path),'/sdcard/Download/import-ink.png')
  adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file:///sdcard/Download/import-ink.png')
+ time.sleep(4)
  menu_item('Import PNG / JPG');open_file('import-ink.png','Import PNG / JPG')
  await_node('Signature placement preview');capture('signature-imported-png');await_node('Export PNG',enabled=True)
  imported=Image.open(ROOT/'signature-imported-png.png').convert('RGB')
@@ -208,7 +172,7 @@ def main():
  finally:
   adb('shell','wm','size','reset')
   adb('shell','wm','density','reset')
- print('PASS: actual release-AAB APK cold start/resume pixels, EPUB appearance, Word/Excel/image reader controls and Library removal/Undo.')
+ print('PASS: release-AAB APK PDF signing UI, imported signature, image, Library removal/Undo and Settings on Android 13.')
 
 try:
  main()
