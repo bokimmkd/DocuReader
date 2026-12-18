@@ -218,7 +218,10 @@ class SignatureTest {
                 click("Draw new signature");click("Delete saved signature")
                 assertTrue(device.wait(Until.gone(By.text("My signature")),10000));click("Cancel")
                 assertArrayEquals(original,input.readBytes())
-                device.findObject(By.desc("Back")).click();click("Tools");click("Sign PDF")
+                // Wait for the signature dialog to leave the accessibility tree.
+                val readerBack = device.wait(Until.findObject(By.desc("Back")), 10000)
+                assertNotNull("Reader toolbar missing after cancelling signature", readerBack)
+                readerBack!!.click();click("Tools");click("Sign PDF")
                 // Tools goes through the system picker; cancellation returns to Tools.
                 assertTrue(device.wait(Until.hasObject(By.pkg("com.google.android.documentsui")),10000) || device.hasObject(By.pkg("com.android.documentsui")))
                 device.pressBack();device.waitForIdle();click("Library")
