@@ -78,7 +78,6 @@ class RotationDocumentTest {
                 model.openDocument(second)
             }
             checkDocument(second, "second")
-            println("Before rotating: second.docx is visible")
             for ((requested, expected) in listOf(
                 ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE to Configuration.ORIENTATION_LANDSCAPE,
                 ActivityInfo.SCREEN_ORIENTATION_PORTRAIT to Configuration.ORIENTATION_PORTRAIT
@@ -87,7 +86,6 @@ class RotationDocumentTest {
                 waitFor("Device did not rotate") { context.resources.configuration.orientation == expected }
                 // Allow first draw and deferred intent processing to finish.
                 SystemClock.sleep(1200)
-                scenario.onActivity { println("After rotating: " + ViewModelProvider(it)[MainViewModel::class.java].officeName) }
                 checkDocument(second, "second")
                 println("ROTATION PASS: send=$send orientation=$expected second.docx")
             }
@@ -105,6 +103,51 @@ class RotationDocumentTest {
             println("ROTATION PASS: send=$send closed file stayed closed, new intent accepted")
         }
     }
+
+    // User path: open an attachment, leave the reader, then rotate on the
+    // main screen. A title can also appear in Recent, so assert navigation,
+    // active URI and the displayed tab, not absence of the file name.
+    private fun backAndRotate(send: Boolean) {
+        val attachment = fixture("rotation-back")
+        val launch = open(attachment, send).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<MainActivity>(launch).use { scenario ->
+            waitFor("Attachment was not opened") {
+                device.hasObject(By.text("rotation-back.docx"))
+            }
+            if (send) {
+                waitFor("Reader Back button missing") { device.hasObject(By.desc("Back")) }
+                device.findObject(By.desc("Back")).click()
+            } else {
+                device.pressBack()
+            }
+            waitFor("Back did not return to Home") { device.hasObject(By.text("Open document")) }
+            val marker = if (send) "Saved" else "Open document"
+            if (send) {
+                device.findObject(By.text("Library")).click()
+                waitFor("Library missing") { device.hasObject(By.text(marker)) }
+            }
+            for ((requested, expected) in listOf(
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE to Configuration.ORIENTATION_LANDSCAPE,
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT to Configuration.ORIENTATION_PORTRAIT
+            )) {
+                scenario.onActivity { it.requestedOrientation = requested }
+                waitFor("Device did not rotate") { context.resources.configuration.orientation == expected }
+                SystemClock.sleep(1500)
+                instrumentation.waitForIdleSync()
+                scenario.onActivity {
+                    val model = ViewModelProvider(it)[MainViewModel::class.java]
+                    assertTrue("Closed attachment reopened after rotation",
+                        model.current == null && model.officeUri == null && !model.busy)
+                }
+                assertTrue("Lost the active tab after Back", device.hasObject(By.text(marker)))
+                assertTrue("Navigation missing", device.hasObject(By.text("Library")))
+                println("BACK PASS: send=$send orientation=$expected tab marker=$marker")
+            }
+        }
+    }
+
+    @Test fun systemBackThenRotateHome() = backAndRotate(false)
+    @Test fun toolbarBackThenRotateLibrary() = backAndRotate(true)
 
     @Test fun viewThenAnotherDocument() = verify(false)
     @Test fun sendThenAnotherDocument() = verify(true)
