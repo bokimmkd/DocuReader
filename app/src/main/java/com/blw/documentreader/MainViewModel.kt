@@ -31,6 +31,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainViewModel(app: Application, private val savedState: SavedStateHandle = SavedStateHandle()) : AndroidViewModel(app) {
+    // True for the lifetime of this Activity's retained reader session.
+    internal var launchIntentHandled = false
     private val appContext = getApplication<Application>()
     private val store = DocumentStore(appContext)
     var recentDays by mutableStateOf(store.recentDays()); private set
