@@ -10,7 +10,10 @@ body{margin:0;padding:0;background:#edf2f7;color:#182b43;font:14px/1.4 system-ui
 #content{transform-origin:top left;min-height:100px}
 #notice{background:#fff4d6;color:#6b5100;padding:10px;font-size:12px}
 .docx-wrapper{background:transparent!important;padding:12px 0!important}
-.docx-wrapper>section.docx{box-shadow:0 2px 8px #0002!important;margin:0 0 12px!important;max-width:none!important;overflow:hidden}
+@media screen {
+  .docx-wrapper>.word-pan{width:100%;overflow-x:auto;overflow-anchor:none}
+  .word-pan>section.docx{background:white;margin:0 auto 12px!important;box-shadow:0 2px 8px #0002!important;max-width:none!important;overflow:hidden}
+}
 .sheet{border-spacing:0;border-collapse:separate;font-size:12px;white-space:nowrap;background:#fff;color:#141e29}
 .sheet th,.sheet td{border-right:1px solid #d7dfe9;border-bottom:1px solid #d7dfe9;padding:5px 7px;min-width:70px;max-width:420px;height:26px;text-overflow:ellipsis;overflow:hidden}
 .sheet th{position:sticky;background:#eff4fa;color:#57697e;z-index:1;top:0;font-weight:500}
@@ -28,8 +31,9 @@ body{margin:0;padding:0;background:#edf2f7;color:#182b43;font:14px/1.4 system-ui
   #viewport{display:block!important;overflow:visible!important;width:auto!important}
   #content{zoom:1!important;min-height:0!important;transform:none!important}
   .docx-wrapper{padding:0!important;background:white!important;display:block!important}
-  .docx-wrapper>section.docx{zoom:1!important;box-shadow:none!important;margin:0!important;max-width:100%!important;min-height:0!important;height:auto!important;overflow:visible!important;break-after:page;page-break-after:always}
-  .docx-wrapper>section.docx:last-child{break-after:auto;page-break-after:auto}
+  .docx-wrapper>.word-pan{display:contents}
+  .docx-wrapper section.docx{zoom:1!important;box-shadow:none!important;margin:0!important;max-width:100%!important;min-height:0!important;height:auto!important;overflow:visible!important;break-after:page;page-break-after:always}
+  .docx-wrapper>.word-pan:last-child>section.docx{break-after:auto;page-break-after:auto}
   .sheet{zoom:var(--sheet-print-scale,1);border-collapse:collapse;white-space:normal}
   .sheet thead,.sheet .rowhead{display:none!important}
   .sheet td{position:static!important;overflow:visible!important;text-overflow:clip!important;white-space:pre-wrap!important;overflow-wrap:anywhere;max-width:420px}

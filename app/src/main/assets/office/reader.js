@@ -20,7 +20,7 @@ const viewport = document.getElementById('viewport');
 const sheetViews = new Map();
 let activeSheet = null;
 function visibleWordPage() {
-    const pages = Array.from(content.querySelectorAll('.docx-wrapper > section.docx'));
+    const pages = Array.from(content.querySelectorAll('.docx-wrapper section.docx'));
     const frame = {top:0, bottom:window.innerHeight};
     return pages.reduce((best, page) => {
         const rect = page.getBoundingClientRect();
@@ -40,39 +40,83 @@ function applyZoom(node, value) {
     node.style.zoom = String(state.zoom);
 }
 window.getOfficeZoom = function() { return targetZoom(zoomTarget()); };
-window.setOfficeZoom = function(value) { applyZoom(zoomTarget(), value); };
+// Hold the same point in page coordinates even as the fingers move together.
+function wordAnchor(node, x, y) {
+    const rect = node.getBoundingClientRect(), z = targetZoom(node);
+    return {node, x:(x - rect.left) / z, y:(y - rect.top) / z};
+}
+function moveWord(anchor, value, x, y) {
+    const node = anchor.node;
+    applyZoom(node, value);
+    const rect = node.getBoundingClientRect(), z = targetZoom(node);
+    node.parentElement.scrollLeft += rect.left + anchor.x * z - x;
+    window.scrollBy(0, rect.top + anchor.y * z - y);
+}
+function zoomAroundCenter(node, value) {
+    if (!node || state.workbook) return applyZoom(node, value);
+    const rect = node.getBoundingClientRect(), x = viewport.clientWidth / 2;
+    const y = (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2;
+    moveWord(wordAnchor(node, x, y), value, x, y);
+}
+window.setOfficeZoom = function(value) { zoomAroundCenter(zoomTarget(), value); };
 window.changeOfficeZoom = function(delta) {
-    const node = zoomTarget(); applyZoom(node, targetZoom(node) + delta);
+    const node = zoomTarget(); zoomAroundCenter(node, targetZoom(node) + delta);
 };
 window.fitOfficePage = function() {
     const node = zoomTarget(); applyZoom(node, fitZoom(node)); viewport.scrollLeft = 0;
-    if (node && !state.workbook) node.scrollIntoView({block:'start', inline:'start'});
+    if (node && !state.workbook) {
+        node.parentElement.scrollLeft = 0;
+        node.scrollIntoView({block:'start', inline:'start'});
+    }
 };
 // Native WebView zoom scales the whole document. Handle pinch on the touched
 // Word page/current worksheet instead; single-finger scrolling stays native.
-let pinch = null;
+let pinch = null, continuation = null;
 const distance = touches => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
 viewport.addEventListener('touchstart', event => {
+    continuation = pinch = null;
     if (event.touches.length !== 2) return;
-    const node = state.workbook ? content : event.target.closest('section.docx') || visibleWordPage();
-    pinch = node ? {node, distance:distance(event.touches), zoom:targetZoom(node)} : null;
-    if (pinch) event.preventDefault();
+    const [a,b] = event.touches;
+    const x = (a.clientX + b.clientX) / 2, y = (a.clientY + b.clientY) / 2;
+    const node = state.workbook ? content :
+        document.elementFromPoint(x,y)?.closest('section.docx') || event.target.closest('section.docx') || visibleWordPage();
+    if (!node) return;
+    pinch = {node, distance:distance(event.touches), zoom:targetZoom(node),
+        anchor:state.workbook ? null : wordAnchor(node, x, y)};
+    event.preventDefault();
 }, {passive:false});
 viewport.addEventListener('touchmove', event => {
+    // Preventing the pinch disables native pan until all fingers are lifted.
+    if (continuation && event.touches.length === 1) {
+        event.preventDefault();
+        const finger = event.touches[0];
+        continuation.pane.scrollLeft += continuation.x - finger.clientX;
+        window.scrollBy(0, continuation.y - finger.clientY);
+        continuation.x = finger.clientX;
+        continuation.y = finger.clientY;
+        return;
+    }
     if (!pinch || event.touches.length !== 2) return;
     event.preventDefault();
-    const node = pinch.node, before = node.getBoundingClientRect();
+    const node = pinch.node;
     const x = (event.touches[0].clientX + event.touches[1].clientX) / 2;
     const y = (event.touches[0].clientY + event.touches[1].clientY) / 2;
-    const old = targetZoom(node);
-    applyZoom(node, pinch.zoom * distance(event.touches) / Math.max(1, pinch.distance));
+    const value = pinch.zoom * distance(event.touches) / Math.max(1, pinch.distance);
+    if (pinch.anchor) return moveWord(pinch.anchor, value, x, y);
+    const before = node.getBoundingClientRect(), old = targetZoom(node);
+    applyZoom(node, value);
     const after = node.getBoundingClientRect(), ratio = targetZoom(node) / old;
     viewport.scrollLeft += after.left + (x - before.left) * ratio - x;
     window.scrollBy(0, after.top + (y - before.top) * ratio - y);
 }, {passive:false});
-function endPinch(event) { if (event.touches.length < 2) pinch = null; }
+function endPinch(event) {
+    const finger = event.touches[0];
+    continuation = event.touches.length === 1 && pinch?.anchor ?
+        {pane:pinch.node.parentElement, x:finger.clientX, y:finger.clientY} : null;
+    pinch = null;
+}
 viewport.addEventListener('touchend', endPinch);
-viewport.addEventListener('touchcancel', () => { pinch = null; });
+viewport.addEventListener('touchcancel', () => { continuation = pinch = null; });
 
 function cellColor(color) {
     if (!color) return null;
@@ -342,7 +386,15 @@ async function loadWord(bytes) {
         renderFootnotes:true,renderEndnotes:true,renderAltChunks:false,
         ignoreLastRenderedPageBreak:false,debug:false
     });
-    content.querySelectorAll('.docx-wrapper > section.docx').forEach(page => applyZoom(page, fitZoom(page)));
+    // Each page pans independently; never center an oversized page into negative overflow.
+    const pages = content.querySelectorAll('.docx-wrapper > section.docx');
+    pages.forEach(page => {
+        const pane = document.createElement('div');
+        pane.className = 'word-pan';
+        page.replaceWith(pane);
+        pane.appendChild(page);
+    });
+    pages.forEach(page => applyZoom(page, fitZoom(page)));
     info('Word preview preserves rich layout where supported; desktop pagination may differ.');
 }
 // Print media ignores reader zoom. Refuse incomplete/truncated worksheets.
@@ -419,6 +471,8 @@ window.captureWReaderPdfSnapshot = function() {
             }
         }
         clone.querySelectorAll('script,iframe,object,embed').forEach(n=>n.remove());
+        // Keep the preview scrollers out of the PDF engine's original DOCX structure.
+        if (!sourceSheet) clone.querySelectorAll('.docx-wrapper > .word-pan').forEach(pane => pane.replaceWith(...pane.childNodes));
         clone.style.zoom='1';clone.style.transform='none';
         clone.querySelectorAll('section.docx').forEach(page => { page.style.zoom='1';page.style.transform='none'; });
         const html=clone.outerHTML;if(html.length>24*1024*1024)throw Error('Document is too large to export.');
