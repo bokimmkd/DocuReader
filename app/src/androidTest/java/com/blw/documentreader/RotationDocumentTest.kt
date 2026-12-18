@@ -97,7 +97,9 @@ class RotationDocumentTest {
             SystemClock.sleep(1200)
             scenario.onActivity {
                 assertTrue(ViewModelProvider(it)[MainViewModel::class.java].current == null)
-                it.startActivity(open(first, !send).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                // ActivityScenario tracks lifecycle by the launch intent's filter.
+                // Reopen via the same action to keep teardown attached after setIntent.
+                it.startActivity(open(first, send).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
             }
             checkDocument(first, "first")
             println("ROTATION PASS: send=$send closed file stayed closed, new intent accepted")
