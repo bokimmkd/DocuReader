@@ -176,10 +176,30 @@ class DirectPdfExportTest {
                         assertEquals("2", js(web, "window.getOfficeZoom()"))
                         assertEquals("Neighbor Word page changed zoom", otherZoom, js(web, "document.querySelectorAll('section.docx')[1].style.zoom"))
                         val rect = view.visibleBounds
-                        js(web, "window.scrollTo(0,0);document.getElementById('viewport').scrollLeft=0")
-                        device.swipe(rect.left + rect.width() * 4 / 5, rect.centerY(), rect.left + rect.width() / 5, rect.centerY(), 30)
+                        // A Word page pans inside its own horizontal scroller. Measure the
+                        // rendered edges, not the shared viewport (which belongs to Excel).
+                        val page = "document.querySelector('section.docx')"
+                        val edge = "$page.getBoundingClientRect()"
+                        val neighbor = "document.querySelectorAll('section.docx')[1].getBoundingClientRect().left"
+                        val otherLeft = js(web, neighbor).toFloat()
+                        js(web, "window.scrollTo(0,0);$page.parentElement.scrollLeft=0")
+                        assertEquals("Word left edge unreachable", 0f, js(web, "$edge.left").toFloat(), 2f)
+                        val left = rect.left + rect.width() / 5
+                        val right = rect.left + rect.width() * 4 / 5
+                        device.swipe(right, rect.centerY(), left, rect.centerY(), 30)
                         device.waitForIdle(); delay(300)
-                        assertTrue("Zoomed Word did not pan horizontally", js(web, "document.getElementById('viewport').scrollLeft").toFloat() > 20f)
+                        assertTrue("Zoomed Word did not pan horizontally", js(web, "$edge.left").toFloat() < -20f)
+                        assertEquals("Pan moved the neighboring page", otherLeft, js(web, neighbor).toFloat(), 2f)
+                        // Move near each boundary and use a real one-finger swipe to reach it.
+                        js(web, "$page.parentElement.scrollLeft=$page.parentElement.scrollWidth-$page.parentElement.clientWidth-50")
+                        device.swipe(right, rect.centerY(), left, rect.centerY(), 30)
+                        device.waitForIdle(); delay(300)
+                        assertEquals("Word right edge unreachable", js(web, "innerWidth").toFloat(), js(web, "$edge.right").toFloat(), 2f)
+                        js(web, "$page.parentElement.scrollLeft=50")
+                        device.swipe(left, rect.centerY(), right, rect.centerY(), 30)
+                        device.waitForIdle(); delay(300)
+                        assertEquals("Cannot return to left edge", 0f, js(web, "$edge.left").toFloat(), 2f)
+                        assertEquals("Pan moved the neighboring page", otherLeft, js(web, neighbor).toFloat(), 2f)
                         device.swipe(rect.centerX(), rect.top + rect.height() * 4 / 5, rect.centerX(), rect.top + rect.height() / 3, 30)
                         device.waitForIdle(); delay(300)
                         assertTrue("Zoomed Word did not scroll vertically", js(web, "window.scrollY").toFloat() > 20f)
