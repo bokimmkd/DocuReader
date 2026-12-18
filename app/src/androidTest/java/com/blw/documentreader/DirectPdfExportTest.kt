@@ -179,26 +179,32 @@ class DirectPdfExportTest {
                         // A Word page pans inside its own horizontal scroller. Measure the
                         // rendered edges, not the shared viewport (which belongs to Excel).
                         val page = "document.querySelector('section.docx')"
-                        val edge = "$page.getBoundingClientRect()"
+                        // A zoomed DOMRect can use page-local units on older WebViews.
+                        // Check the unscaled scroll range and hit-test the visible page.
+                        val pane = "$page.parentElement"
+                        val atRight = "$pane.scrollWidth - $pane.clientWidth - $pane.scrollLeft"
+                        val hit = "document.elementFromPoint(innerWidth - 4, innerHeight / 2)?.closest('section.docx') === $page"
                         val neighbor = "document.querySelectorAll('section.docx')[1].getBoundingClientRect().left"
                         val otherLeft = js(web, neighbor).toFloat()
                         js(web, "window.scrollTo(0,0);$page.parentElement.scrollLeft=0")
-                        assertEquals("Word left edge unreachable", 0f, js(web, "$edge.left").toFloat(), 2f)
+                        assertEquals("Word left edge unreachable", 0f, js(web, "$pane.scrollLeft").toFloat(), 2f)
                         val left = rect.left + rect.width() / 5
                         val right = rect.left + rect.width() * 4 / 5
                         device.swipe(right, rect.centerY(), left, rect.centerY(), 30)
                         device.waitForIdle(); delay(300)
-                        assertTrue("Zoomed Word did not pan horizontally", js(web, "$edge.left").toFloat() < -20f)
+                        assertTrue("Zoomed Word did not pan horizontally", js(web, "$pane.scrollLeft").toFloat() > 20f)
                         assertEquals("Pan moved the neighboring page", otherLeft, js(web, neighbor).toFloat(), 2f)
                         // Move near each boundary and use a real one-finger swipe to reach it.
                         js(web, "$page.parentElement.scrollLeft=$page.parentElement.scrollWidth-$page.parentElement.clientWidth-50")
                         device.swipe(right, rect.centerY(), left, rect.centerY(), 30)
                         device.waitForIdle(); delay(300)
-                        assertEquals("Word right edge unreachable", js(web, "innerWidth").toFloat(), js(web, "$edge.right").toFloat(), 2f)
+                        assertEquals("Word right edge unreachable", 0f, js(web, atRight).toFloat(), 2f)
+                        assertEquals("Word page missing at right edge", "true", js(web, hit))
                         js(web, "$page.parentElement.scrollLeft=50")
                         device.swipe(left, rect.centerY(), right, rect.centerY(), 30)
                         device.waitForIdle(); delay(300)
-                        assertEquals("Cannot return to left edge", 0f, js(web, "$edge.left").toFloat(), 2f)
+                        assertEquals("Cannot return to left edge", 0f, js(web, "$pane.scrollLeft").toFloat(), 2f)
+                        assertEquals("Word page missing at left edge", "true", js(web, hit.replace("innerWidth - 4", "4")))
                         assertEquals("Pan moved the neighboring page", otherLeft, js(web, neighbor).toFloat(), 2f)
                         device.swipe(rect.centerX(), rect.top + rect.height() * 4 / 5, rect.centerX(), rect.top + rect.height() / 3, 30)
                         device.waitForIdle(); delay(300)

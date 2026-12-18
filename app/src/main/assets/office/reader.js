@@ -19,11 +19,27 @@ function clearMessage() { status.hidden = true; }
 const viewport = document.getElementById('viewport');
 const sheetViews = new Map();
 let activeSheet = null;
+// WebView 124 reports DOMRect coordinates in a zoomed element's own units.
+// Touch positions and the non-zoomed pan container use viewport CSS pixels.
+let localZoomRects;
+function wordRect(page) {
+    if (localZoomRects === undefined) {
+        const probe = document.createElement('div');
+        probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;width:80px;height:1px;zoom:2';
+        document.body.appendChild(probe);
+        localZoomRects = probe.getBoundingClientRect().width < 120;
+        probe.remove();
+    }
+    const rect = page.getBoundingClientRect();
+    if (!localZoomRects) return rect;
+    const z = targetZoom(page);
+    return {left:rect.left * z, top:rect.top * z, bottom:rect.bottom * z};
+}
 function visibleWordPage() {
     const pages = Array.from(content.querySelectorAll('.docx-wrapper section.docx'));
     const frame = {top:0, bottom:window.innerHeight};
     return pages.reduce((best, page) => {
-        const rect = page.getBoundingClientRect();
+        const rect = wordRect(page);
         const visible = Math.max(0, Math.min(rect.bottom, frame.bottom) - Math.max(rect.top, frame.top));
         return visible > best.visible ? {page, visible} : best;
     }, {page: pages[0], visible: -1}).page;
@@ -42,19 +58,19 @@ function applyZoom(node, value) {
 window.getOfficeZoom = function() { return targetZoom(zoomTarget()); };
 // Hold the same point in page coordinates even as the fingers move together.
 function wordAnchor(node, x, y) {
-    const rect = node.getBoundingClientRect(), z = targetZoom(node);
+    const rect = wordRect(node), z = targetZoom(node);
     return {node, x:(x - rect.left) / z, y:(y - rect.top) / z};
 }
 function moveWord(anchor, value, x, y) {
     const node = anchor.node;
     applyZoom(node, value);
-    const rect = node.getBoundingClientRect(), z = targetZoom(node);
+    const rect = wordRect(node), z = targetZoom(node);
     node.parentElement.scrollLeft += rect.left + anchor.x * z - x;
     window.scrollBy(0, rect.top + anchor.y * z - y);
 }
 function zoomAroundCenter(node, value) {
     if (!node || state.workbook) return applyZoom(node, value);
-    const rect = node.getBoundingClientRect(), x = viewport.clientWidth / 2;
+    const rect = wordRect(node), x = viewport.clientWidth / 2;
     const y = (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2;
     moveWord(wordAnchor(node, x, y), value, x, y);
 }
