@@ -69,7 +69,6 @@ class MainActivity : ComponentActivity() {
     private var stampRequest by mutableStateOf<Triple<Uri, String, Int>?>(null)
     private var signatureRequest by mutableStateOf<Triple<Uri, String, Int>?>(null)
     private var pendingShortcut by mutableStateOf<LauncherShortcuts.Destination?>(null)
-    private var shortcutIntentHandled = false
     private val pickSignature = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) { persistIfAvailable(uri); signatureRequest = Triple(uri, DocumentTypes.displayName(this, uri), 0) }
     }
@@ -99,7 +98,17 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        shortcutIntentHandled = savedInstanceState?.getBoolean("shortcut.intentHandled") ?: false
+        // The retained ViewModel owns both the active document and delivery of
+        // the launch request. Recreating this Activity must never replay file A
+        // over a later selection B, a pending open, or the Library after Back.
+        incomingUri = savedInstanceState?.getString("reader.source")?.let(Uri::parse)
+        bookModeOnOpen = savedInstanceState?.getBoolean("reader.bookMode") == true
+        if (!vm.launchIntentHandled && savedInstanceState?.getBoolean("reader.intentHandled") == true) {
+            // Fresh process after state restoration: use only the last active
+            // document (possibly a local copy), never the original attachment.
+            vm.launchIntentHandled = true
+            savedInstanceState.getString("reader.active")?.let { vm.openDocument(Uri.parse(it)) }
+        }
         pendingShortcut = savedInstanceState?.getString("shortcut.pending")?.let { id ->
             LauncherShortcuts.Destination.entries.firstOrNull { it.id == id }
         }
@@ -119,7 +128,7 @@ class MainActivity : ComponentActivity() {
                     if (BuildConfig.MONETIZATION_ENABLED) consent.start()
                     if (BuildConfig.BILLING_ENABLED) billing.start()
                     LauncherShortcuts.publish(this)
-                    if (!shortcutIntentHandled) handleIncomingIntent(intent)
+                    if (!vm.launchIntentHandled) handleIncomingIntent(intent)
                 }
             }
         }
@@ -127,17 +136,21 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        shortcutIntentHandled = false
         handleIncomingIntent(intent)
     }
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean("shortcut.intentHandled", shortcutIntentHandled)
+        outState.putBoolean("reader.intentHandled", vm.launchIntentHandled)
+        outState.putString("reader.source", incomingUri?.toString())
+        outState.putString("reader.active", if (vm.passwordNeeded) incomingUri?.toString() else vm.current?.uri)
+        outState.putBoolean("reader.bookMode", bookModeOnOpen)
         outState.putString("shortcut.pending", pendingShortcut?.id)
         super.onSaveInstanceState(outState)
     }
     private fun handleIncomingIntent(intent: Intent?) {
+        // Mark before any asynchronous work. onNewIntent always delivers
+        // a fresh request, even for another copy of the same URI.
+        vm.launchIntentHandled = true
         LauncherShortcuts.destination(intent)?.let {
-            shortcutIntentHandled = true
             pendingShortcut = it
             return
         }
