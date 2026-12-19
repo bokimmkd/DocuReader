@@ -79,43 +79,43 @@ private fun ReaderBanner(inline: Boolean, hasNavigation: Boolean) {
     val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = maxWidth.value.toInt()
-        if (width <= 0) return@BoxWithConstraints
-        key(context, width, orientation, inline, density.density) {
+        if (width > 0) key(context, width, orientation, inline, density.density) {
             val size = remember {
                 if (inline) AdSize.getInlineAdaptiveBannerAdSize(width, 160)
                 else AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, width)
             }
             // Inline creative height is variable. Reserve the requested cap plus the label.
             val slotHeight = if (inline) 160.dp else with(density) { size.getHeightInPixels(context).toDp() }
-            if (slotHeight <= 0.dp) return@key
-            var loaded by remember { mutableStateOf(false) }
-            var failed by remember { mutableStateOf(false) }
-            val view = remember {
-                AdView(context).apply {
-                    adUnitId = if (inline) BuildConfig.ADMOB_INLINE_ID else BuildConfig.ADMOB_BANNER_ID
-                    setAdSize(size)
-                    adListener = object : AdListener() {
-                        override fun onAdLoaded() { loaded = true; failed = false }
-                        override fun onAdFailedToLoad(error: LoadAdError) { if (!loaded) failed = true }
+            if (slotHeight > 0.dp) {
+                var loaded by remember { mutableStateOf(false) }
+                var failed by remember { mutableStateOf(false) }
+                val view = remember {
+                    AdView(context).apply {
+                        adUnitId = if (inline) BuildConfig.ADMOB_INLINE_ID else BuildConfig.ADMOB_BANNER_ID
+                        setAdSize(size)
+                        adListener = object : AdListener() {
+                            override fun onAdLoaded() { loaded = true; failed = false }
+                            override fun onAdFailedToLoad(error: LoadAdError) { if (!loaded) failed = true }
+                        }
                     }
                 }
-            }
-            DisposableEffect(view) {
-                view.loadAd(AdRequest.Builder().build())
-                onDispose { view.destroy() }
-            }
-            DisposableEffect(view, lifecycle) {
-                val observer = LifecycleEventObserver { _, event -> when (event) {
-                    Lifecycle.Event.ON_RESUME -> view.resume()
-                    Lifecycle.Event.ON_PAUSE -> view.pause()
-                    else -> Unit
-                } }
-                lifecycle.addObserver(observer)
-                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) view.resume() else view.pause()
-                onDispose { lifecycle.removeObserver(observer); view.pause() }
-            }
-            BannerFrame(inline, hasNavigation, loaded, failed, slotHeight) {
-                AndroidView(factory = { view }, modifier = Modifier.fillMaxWidth())
+                DisposableEffect(view) {
+                    view.loadAd(AdRequest.Builder().build())
+                    onDispose { view.destroy() }
+                }
+                DisposableEffect(view, lifecycle) {
+                    val observer = LifecycleEventObserver { _, event -> when (event) {
+                        Lifecycle.Event.ON_RESUME -> view.resume()
+                        Lifecycle.Event.ON_PAUSE -> view.pause()
+                        else -> Unit
+                    } }
+                    lifecycle.addObserver(observer)
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) view.resume() else view.pause()
+                    onDispose { lifecycle.removeObserver(observer); view.pause() }
+                }
+                BannerFrame(inline, hasNavigation, loaded, failed, slotHeight) {
+                    AndroidView(factory = { view }, modifier = Modifier.fillMaxWidth())
+                }
             }
         }
     }
