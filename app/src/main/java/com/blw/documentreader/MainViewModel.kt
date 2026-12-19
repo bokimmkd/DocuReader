@@ -155,7 +155,6 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
     var busy by mutableStateOf(false); private set
     var message by mutableStateOf<String?>(null); private set
     var passwordNeeded by mutableStateOf(false); private set
-    var pdfMatches by mutableStateOf<List<Int>>(emptyList()); private set
     var appearance by mutableStateOf(store.appearance()); private set
     var remember by mutableStateOf(store.rememberPosition()); private set
 
@@ -371,7 +370,6 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
                 current = record
                 recent = listOf(record) + recent.filter { it.uri != record.uri }
                 persistEntries()
-                pdfMatches = emptyList()
                 markReaderReady()
             } catch (ex: SecurityException) {
                 if (request != openRequest) return@launch
@@ -397,19 +395,6 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
         successfullyOpened = false
         pdf?.close(); pdf = null; officeUri = null
         current = null; passwordNeeded = false
-    }
-    fun searchPdf(query: String) {
-        val session = pdf ?: return
-        busy = true
-        viewModelScope.launch {
-            try {
-                pdfMatches = session.search(query)
-                message = if (pdfMatches.isEmpty())
-                    "No selectable text matches. Scanned image PDFs need OCR (not in V1)." else
-                    "${pdfMatches.size} matching page(s). Tap a result to navigate."
-            } catch (_: Exception) { message = "Text search couldn't finish for this PDF." }
-            finally { busy = false }
-        }
     }
     fun beginTool(uri: Uri, selectStartingPages: Boolean = true) { toolEngine.close(); sourceForSelection = null; addSource = false; toolPages.clear(); toolSaveResult = null; toolTitle = "PDF tools"; toolReady = false; importTool(uri, false, selectStartingPages) }
     fun importTool(uri: Uri, adding: Boolean, selectStartingPages: Boolean = true) {

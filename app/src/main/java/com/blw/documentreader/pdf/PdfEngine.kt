@@ -7,7 +7,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import com.tom_roush.pdfbox.pdmodel.PDDocument
-import com.tom_roush.pdfbox.text.PDFTextStripper
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -81,19 +81,20 @@ class PdfSession private constructor(private val snapshot: File, private val ren
         }
     }
 
-    suspend fun search(query: String): List<Int> = withContext(Dispatchers.IO) {
-        if (query.isBlank()) return@withContext emptyList()
+    suspend fun search(query: String): List<Int> =
+        findText(query).hits.map { it.page }.distinct()
+
+    internal suspend fun findText(query: String): PdfSearchResult = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext PdfSearchResult(emptyList())
+        val job = coroutineContext
         lock.withLock {
-            val matches = ArrayList<Int>()
+            check(!closed)
             PDDocument.load(snapshot).use { doc ->
-                val extractor = PDFTextStripper()
-                for (i in 1..doc.numberOfPages) {
-                    extractor.startPage = i
-                    extractor.endPage = i
-                    if (extractor.getText(doc).contains(query, ignoreCase = true)) matches.add(i - 1)
-                }
+                PdfTextFinder(query) {
+                    job.ensureActive()
+                    check(!closed)
+                }.findIn(doc)
             }
-            matches
         }
     }
 

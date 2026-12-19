@@ -55,6 +55,13 @@ import com.blw.documentreader.MainViewModel
 import com.blw.documentreader.data.DocumentEntry
 import com.blw.documentreader.data.DocumentFormats
 import com.blw.documentreader.pdf.PdfSession
+import com.blw.documentreader.pdf.PdfSearchResult
+import com.blw.documentreader.pdf.PdfHit
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.gestures.scrollBy
 import com.blw.documentreader.pdf.ToolPage
 import com.blw.documentreader.pdf.thumbnail
 import kotlinx.coroutines.Dispatchers
@@ -254,9 +261,18 @@ fun ReaderScreen(vm: MainViewModel, onBack: () -> Unit,
     val scope = rememberCoroutineScope()
     var goDialog by remember(doc.uri) { mutableStateOf(false) }
     var thumbDialog by remember(doc.uri) { mutableStateOf(false) }
-    var searchDialog by remember(doc.uri) { mutableStateOf(false) }
+    var searchDialog by remember(session) { mutableStateOf(false) }
     var pageText by remember { mutableStateOf("") }
-    var query by remember { mutableStateOf("") }
+    var query by remember(session) { mutableStateOf("") }
+    var results by remember(session) { mutableStateOf(PdfSearchResult(emptyList())) }
+    var selectedHit by remember(session) { mutableIntStateOf(-1) }
+    val active = results.hits.getOrNull(selectedHit)
+    var focusRequest by remember(session) { mutableStateOf<PdfHit?>(null) }
+    fun clearSearch() {
+        results = PdfSearchResult(emptyList())
+        selectedHit = -1
+        focusRequest = null
+    }
     var toolsMenu by remember { mutableStateOf(false) }
     var shareMenu by remember(doc.uri) { mutableStateOf(false) }
     val pageTransforms = remember(session) { mutableMapOf<Int, MutableState<PdfPageTransform>>() }
@@ -279,6 +295,29 @@ fun ReaderScreen(vm: MainViewModel, onBack: () -> Unit,
         val target = page.coerceIn(0, session.pageCount - 1)
         currentPage = target; vm.pageChanged(target)
         if (!singlePage) scope.launch { listState.scrollToItem(target) }
+    }
+    fun selectHit(number: Int) {
+        val hit = results.hits.getOrNull(number) ?: return
+        selectedHit = number
+        searchDialog = false
+        val state = transformFor(hit.page)
+        val scale = state.value.scale
+        val box = hit.boxes.first()
+        val limit = (scale - 1f) / 2f
+        state.value = PdfPageTransform(scale, ((.5f - box.cx) * scale).coerceIn(-limit, limit),
+            ((.5f - box.cy) * scale).coerceIn(-limit, limit))
+        focusRequest = if (singlePage) null else hit
+        navigate(hit.page)
+    }
+    // Only center once the real bitmap has replaced the loading placeholder.
+    fun centerHit(hit: PdfHit, y: Float) {
+        if (focusRequest !== hit) return
+        focusRequest = null
+        scope.launch {
+            val layout = listState.layoutInfo
+            val item = layout.visibleItemsInfo.firstOrNull { it.index == hit.page } ?: return@launch
+            listState.scrollBy(item.offset + y - layout.viewportEndOffset * .42f)
+        }
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -330,17 +369,36 @@ fun ReaderScreen(vm: MainViewModel, onBack: () -> Unit,
             if (singlePage) BoxWithConstraints(Modifier.fillMaxSize().padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 72.dp),
                 contentAlignment = Alignment.Center) {
                 key(session, currentPage) {
-                    ReaderPage(session, currentPage, transformFor(currentPage), fitHeight = maxHeight.value)
+                    ReaderPage(session, currentPage, transformFor(currentPage), results.byPage[currentPage].orEmpty(),
+                        active, fitHeight = maxHeight.value)
                 }
             } else LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 76.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(session.pageCount, key = { it }) { index ->
-                    ReaderPage(session, index, transformFor(index))
+                    ReaderPage(session, index, transformFor(index), results.byPage[index].orEmpty(), active,
+                        focus = focusRequest?.takeIf { it.page == index }, onFocus = ::centerHit)
                 }
             }
-            if (!readingMode) FloatingPageNavigation(currentPage, session.pageCount, { navigate(currentPage - 1) }, { navigate(currentPage + 1) },
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
+            if (!readingMode) {
+                val bar = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
+                if (active == null) FloatingPageNavigation(currentPage, session.pageCount,
+                    { navigate(currentPage - 1) }, { navigate(currentPage + 1) }, bar)
+                else Surface(bar, shape = MaterialTheme.shapes.extraLarge, shadowElevation = 5.dp,
+                    color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { selectHit(selectedHit - 1) }, enabled = selectedHit > 0) {
+                            Icon(Icons.Default.ChevronLeft, "Previous match")
+                        }
+                        Text("${selectedHit + 1} / ${results.hits.size}" + if (results.truncated) "+" else "",
+                            style = MaterialTheme.typography.labelLarge)
+                        IconButton(onClick = { selectHit(selectedHit + 1) }, enabled = selectedHit < results.hits.lastIndex) {
+                            Icon(Icons.Default.ChevronRight, "Next match")
+                        }
+                        IconButton(onClick = { clearSearch() }) { Icon(Icons.Default.Close, "Clear highlights") }
+                    }
+                }
+            }
         }
         if (readingMode) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
@@ -369,20 +427,51 @@ fun ReaderScreen(vm: MainViewModel, onBack: () -> Unit,
             pageText.toIntOrNull()?.let { if (it in 1..session.pageCount) navigate(it - 1) }
             goDialog = false
         }) { DialogActionLabel("Go", Icons.Default.ArrowForward) } }, dismissButton = { TextButton(onClick = { goDialog = false }) { DialogActionLabel("Cancel", Icons.Default.Close) } })
-    if (searchDialog) WReaderAlertDialog(onDismissRequest = { searchDialog = false }, title = { WReaderDialogTitle("Search PDF") },
-        text = {
-            Column {
-                OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("Search PDF") })
-                Spacer(Modifier.height(8.dp))
-                Text("Image-only scans cannot be searched without OCR.", style = MaterialTheme.typography.bodySmall)
-                vm.pdfMatches.take(30).forEach { index ->
-                    TextButton(onClick = { navigate(index); searchDialog = false }) {
-                        Text("Match on page ${index + 1}")
+    if (searchDialog) {
+        var running by remember(session) { mutableStateOf(false) }
+        var feedback by remember(session) { mutableStateOf("") }
+        // Leaving this dialog cancels the search, including on document replacement.
+        LaunchedEffect(session, running) {
+            if (!running) return@LaunchedEffect
+            try {
+                val found = session.findText(query)
+                results = found
+                if (found.hits.isEmpty()) feedback = "No matches found."
+                else selectHit(0)
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { feedback = "Text search couldn't finish for this PDF." }
+            finally { running = false }
+        }
+        WReaderAlertDialog(onDismissRequest = { searchDialog = false }, title = { WReaderDialogTitle("Search PDF") },
+            text = {
+                Column {
+                    OutlinedTextField(query, {
+                        query = it
+                        clearSearch()
+                        feedback = ""
+                    }, singleLine = true, enabled = !running, label = { Text("Search PDF") })
+                    Spacer(Modifier.height(8.dp))
+                    Text("Image-only scans cannot be searched without OCR.", style = MaterialTheme.typography.bodySmall)
+                    if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (feedback.isNotEmpty()) Text(feedback)
+                    if (results.hits.isNotEmpty()) {
+                        if (results.truncated) Text("Showing the first 10,000 matches. Try a longer search.")
+                        LazyColumn(Modifier.heightIn(max = 240.dp)) {
+                            items(results.hits.size) { i ->
+                                TextButton(onClick = { selectHit(i) }) {
+                                    Text("Match ${i + 1} · Page ${results.hits[i].page + 1}")
+                                }
+                            }
+                        }
                     }
                 }
-            }
-        }, confirmButton = { TextButton(onClick = { vm.searchPdf(query) }) { DialogActionLabel("Find", Icons.Default.Search) } },
-        dismissButton = { TextButton(onClick = { searchDialog = false }) { DialogActionLabel("Close", Icons.Default.Close) } })
+            }, confirmButton = { TextButton(enabled = query.isNotBlank() && !running, onClick = {
+                clearSearch()
+                feedback = ""
+                running = true
+            }) { DialogActionLabel("Find", Icons.Default.Search) } },
+            dismissButton = { TextButton(onClick = { searchDialog = false }) { DialogActionLabel("Close", Icons.Default.Close) } })
+    }
     if (thumbDialog) WReaderAlertDialog(onDismissRequest = { thumbDialog = false }, title = { WReaderDialogTitle("Page thumbnails") },
         text = {
             LazyColumn(Modifier.heightIn(max = 400.dp)) {
@@ -401,7 +490,9 @@ fun ReaderScreen(vm: MainViewModel, onBack: () -> Unit,
 private data class PdfViewport(val width: Int, val height: Int, val zoom: Float, val x: Float, val y: Float)
 
 @Composable
-private fun ReaderPage(session: PdfSession, index: Int, transformState: MutableState<PdfPageTransform>, fitHeight: Float? = null) {
+private fun ReaderPage(session: PdfSession, index: Int, transformState: MutableState<PdfPageTransform>,
+    hits: List<PdfHit>, active: PdfHit?, fitHeight: Float? = null,
+    focus: PdfHit? = null, onFocus: (PdfHit, Float) -> Unit = { _, _ -> }) {
     val density = LocalDensity.current.density
     val targetPixels = (LocalConfiguration.current.screenWidthDp * density).toInt()
     val image by produceState<Bitmap?>(initialValue = null, session, index, targetPixels) {
@@ -412,6 +503,13 @@ private fun ReaderPage(session: PdfSession, index: Int, transformState: MutableS
     val scale = transform.scale
     val x = transform.offsetX * bounds.width
     val y = transform.offsetY * bounds.height
+    var renderedSize by remember(session, index) { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(focus, renderedSize) {
+        if (focus != null && renderedSize.height > 0) {
+            withFrameNanos { }
+            onFocus(focus, ((focus.boxes.first().cy - .5f) * scale + .5f + transform.offsetY) * renderedSize.height)
+        }
+    }
     val viewport = PdfViewport(bounds.width, bounds.height, scale, x, y)
     val sharp by produceState<Pair<PdfViewport, Bitmap>?>(null, session, index, viewport) {
         if (viewport.width > 0 && viewport.height > 0 && scale > 1.01f) {
@@ -459,11 +557,23 @@ private fun ReaderPage(session: PdfSession, index: Int, transformState: MutableS
             if (image == null) Box(Modifier.fillMaxWidth().height(300.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(Modifier.size(24.dp))
             } else {
-                Image(image!!.asImageBitmap(), "Page ${index + 1}", Modifier.fillMaxWidth().graphicsLayer {
+                Image(image!!.asImageBitmap(), "Page ${index + 1}", Modifier.fillMaxWidth().onSizeChanged { renderedSize = it }.graphicsLayer {
                     scaleX = scale; scaleY = scale; translationX = x; translationY = y
                 }, contentScale = ContentScale.FillWidth)
                 sharp?.takeIf { it.first == viewport }?.let { rendered ->
                     Image(rendered.second.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
+                }
+                // Draw above both render paths, using the same center-based scale and pan.
+                if (hits.isNotEmpty()) Canvas(Modifier.matchParentSize()) {
+                    for (hit in hits) for (rect in hit.boxes) {
+                        val origin = Offset(((rect.left - .5f) * scale + .5f) * size.width + x,
+                            ((rect.top - .5f) * scale + .5f) * size.height + y)
+                        val extent = Size((rect.right - rect.left) * size.width * scale,
+                            (rect.bottom - rect.top) * size.height * scale)
+                        drawRect(if (hit === active) Color(0x88FF9100) else Color(0x70FFEB3B), origin, extent)
+                        if (hit === active) drawRect(Color(0xDDC45700), origin, extent,
+                            style = Stroke(width = 1.dp.toPx()))
+                    }
                 }
             }
         }
