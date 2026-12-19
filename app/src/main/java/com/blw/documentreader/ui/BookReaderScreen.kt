@@ -181,11 +181,8 @@ fun BookReaderScreen(uri: Uri, name: String, type: String, rememberPosition: Boo
             Slider(fraction,{fraction=it;web.go(it)},modifier=Modifier.weight(1f))
             Text("$page / $count",style=MaterialTheme.typography.labelSmall)
         }
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-            TextButton(enabled=fraction>.001f,onClick={web.turn(-1)}){Text("‹ Previous")}
-            TextButton(onClick={marksOpen=true}){Text("Bookmarks")}
-            TextButton(enabled=fraction<.999f && count>1,onClick={web.turn(1)}){Text("Next ›")}
-        }
+        BookPageControls(fraction > .001f, fraction < .999f && count > 1,
+            { web.turn(-1) }, { marksOpen = true }, { web.turn(1) })
     }
     if(appearance)WReaderAlertDialog(onDismissRequest={appearance=false},title={WReaderDialogTitle("Reading appearance")},text={Column{
         FlowRow {listOf("System","Light","Sepia","Dark").forEach{value->FilterChip(theme==value,{theme=value},label={Text(value,style=MaterialTheme.typography.labelSmall)})}}
@@ -199,5 +196,15 @@ fun BookReaderScreen(uri: Uri, name: String, type: String, rememberPosition: Boo
         marks.sorted().forEach{value->Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick={fraction=value;web.go(value);marksOpen=false},modifier=Modifier.weight(1f)){Text("${(value*100).toInt()}% through book")};IconButton(onClick={setMarks(marks-value)}){Icon(Icons.Default.DeleteOutline,"Remove bookmark")}}}
     }},confirmButton={TextButton(onClick={marksOpen=false}){ DialogActionLabel("Done", Icons.Default.Check) }})
     }
+    }
+}
+
+@Composable
+internal fun BookPageControls(hasPrevious: Boolean, hasNext: Boolean, previous: () -> Unit,
+                              bookmarks: () -> Unit, next: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        TextButton(enabled = hasPrevious, onClick = previous) { Text("‹ Previous") }
+        TextButton(onClick = bookmarks) { Text("Bookmarks") }
+        TextButton(enabled = hasNext, onClick = next) { Text("Next ›") }
     }
 }
