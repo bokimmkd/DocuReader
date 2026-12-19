@@ -27,6 +27,9 @@ class BannerTestActivity : ComponentActivity() {
     var next = 0f
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = if (intent.getBooleanExtra("horizontal",false))
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         check(BuildConfig.ADMOB_BANNER_ID.startsWith("ca-app-pub-3940256099942544/"))
         check(BuildConfig.ADMOB_INLINE_ID.startsWith("ca-app-pub-3940256099942544/"))
         setContent {

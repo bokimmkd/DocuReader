@@ -18,10 +18,18 @@ class BannerSpacingTest {
         fun settle() { inst.waitForIdleSync(); Thread.sleep(350); inst.waitForIdleSync() }
         try {
             for (portrait in listOf(true, false)) {
-                if (portrait) device.setOrientationNatural() else device.setOrientationLeft()
-                device.waitForIdle()
+
                 val direction = if (portrait) "portrait" else "landscape"
-                ActivityScenario.launch(BannerTestActivity::class.java).use { scenario ->
+                val target = android.content.Intent(inst.targetContext, BannerTestActivity::class.java)
+                    .putExtra("horizontal", !portrait).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                ActivityScenario.launch<BannerTestActivity>(target).use { scenario ->
+                    val deadline = android.os.SystemClock.elapsedRealtime() + 12000
+                    while ((device.displayHeight > device.displayWidth) != portrait && android.os.SystemClock.elapsedRealtime() < deadline) settle()
+                    settle()
+                    assertEquals(direction, portrait, device.displayHeight > device.displayWidth)
+                    scenario.onActivity {
+                        assertEquals(direction, portrait, it.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT)
+                    }
                     for (name in listOf("Home","PDF","EPUB","Library","Ad-Free")) {
                         scenario.onActivity { it.mode = name; it.filled = false }
                         settle()
@@ -42,9 +50,10 @@ class BannerSpacingTest {
                         device.takeScreenshot(File(output, "spacing-$name-$direction.png"))
                     }
                     // Request only Google's demo ads. Network fill is not required for layout assertions.
-                    for (name in listOf("Home","Library")) {
+                    for (name in listOf("Home","PDF","EPUB","Library")) {
                         scenario.onActivity { it.mode = name; it.sample = true }
-                        Thread.sleep(3500)
+                        Thread.sleep(if (name == "Home" || name == "Library") 12000 else 1600)
+                        assertEquals(direction, portrait, device.displayHeight > device.displayWidth)
                         device.takeScreenshot(File(output, "demo-$name-$direction.png"))
                     }
                 }
