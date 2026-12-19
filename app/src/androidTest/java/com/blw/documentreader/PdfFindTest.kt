@@ -84,8 +84,8 @@ class PdfFindTest {
             PdfSession.open(context, uri(rotated)).use { session ->
                 val bmp = session.render(0, 840)
                 try {
-                    val hits = session.findText("reader").byPage.getValue(0)
-                    assertEquals(5, hits.size)
+                    val hits = session.findText("reader").byPage[0].orEmpty()
+                    assertEquals("Rotation $angle", 5, hits.size)
                     for (hit in hits) {
                         val rect = hit.boxes.first()
                         var ink = 0

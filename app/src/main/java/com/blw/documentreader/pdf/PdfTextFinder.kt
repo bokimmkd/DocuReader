@@ -47,6 +47,9 @@ internal class PdfTextFinder(query: String, private val checkpoint: () -> Unit) 
 
     override fun startPage(page: PDPage) {
         checkpoint()
+        // Without direction-adjusted glyph positions, PDFBox inserts line breaks
+        // between consecutive letters when the PDF page has a /Rotate entry.
+        sortByPosition = page.rotation != 0
         text.clear()
         glyphs.clear()
     }
