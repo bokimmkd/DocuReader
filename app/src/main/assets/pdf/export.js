@@ -30,10 +30,46 @@
   `;document.head.appendChild(override);
   holder.appendChild(document.importNode(parsed.body,true));
   await Promise.all(Array.from(holder.querySelectorAll('img')).map(img=>img.decode()));
-  const doc=new window.jspdf.jsPDF({orientation:data.landscape?'landscape':'portrait',unit:'mm',format:'a4',compress:true,putOnlyUsedFonts:true});
+  const layout=data.layout, word=holder.querySelector('.docx-wrapper>section.docx');
+  const metadataRoot=holder.querySelector('#content'), grid=holder.querySelector('table.sheet');
+  const mm=25.4/96;
+  const paper={A4:[210,297],A5:[148,210],Letter:[215.9,279.4],Legal:[215.9,355.6]};
+  let format='a4', margin=[10,10,10,10];
+  if(layout){
+   const source=metadataRoot?.dataset||{};
+   const inMM=v=>parseFloat(v)*(String(v).endsWith('pt')?25.4/72:mm);
+   const dims=word?[inMM(word.style.width),inMM(word.style.minHeight)]:
+    paper[({1:'Letter',5:'Legal',9:'A4',11:'A5'})[source.paper]];
+   const usable=dims&&dims.every(v=>Number.isFinite(v)&&v>=50&&v<=1200);
+   format=paper[layout.paper]||(usable?dims.slice():paper.A4.slice());
+   const auto=word?!!(usable&&dims[0]>dims[1]):
+    (source.orientation==='landscape'||(source.orientation!=='portrait'&&grid&&grid.offsetWidth>grid.offsetHeight&&grid.offsetWidth>718));
+   data.landscape=layout.orientation==='Auto'?!!auto:layout.orientation==='Landscape';
+   if(layout.margin==='Narrow')margin.fill(5);
+   if(layout.margin==='Original'){
+    let orig=word?['Top','Right','Bottom','Left'].map(k=>inMM(word.style['padding'+k])):
+     (source.margins?JSON.parse(source.margins):null);
+    if(orig&&orig.length===4&&orig.every(x=>Number.isFinite(x)&&x>=0))margin=orig;
+   }
+  }
+  const doc=new window.jspdf.jsPDF({orientation:data.landscape?'landscape':'portrait',unit:'mm',format,compress:true,putOnlyUsedFonts:true});
+  const [mt,mr,mb,ml]=margin;
+  const areaW=doc.internal.pageSize.getWidth()-ml-mr,areaH=doc.internal.pageSize.getHeight()-mt-mb;
+  if(areaW<25||areaH<25)throw Error('Margins leave too little space. Choose Normal or Narrow.');
+  if(layout){
+   data.width=Math.round(areaW/mm);
+   holder.style.width=data.width+'px';
+   if(word){
+    // Word section padding represents the paper margins. Count it once.
+    for(const section of holder.querySelectorAll('.docx-wrapper>section.docx')){
+     section.style.setProperty('width','100%','important');
+     section.style.setProperty('padding','6px 12px','important');
+    }
+   }
+  }
   const fonts=[['NotoSans-Regular','WReaderSans','normal'],['NotoSans-Bold','WReaderSans','bold'],['NotoSans-Italic','WReaderSans','italic'],['NotoSans-BoldItalic','WReaderSans','bolditalic'],['NotoSansMath-Regular','WReaderMath','normal'],['NotoSansSymbols-Regular','WReaderSymbols','normal'],['NotoSansSymbols2-Regular','WReaderSymbols2','normal']];
   for(const [file,family,style]of fonts){
-   const bytes=new Uint8Array(await(await fetch('fonts/'+file+'.ttf')).arrayBuffer());
+  const bytes=new Uint8Array(await(await fetch('fonts/'+file+'.ttf')).arrayBuffer());
    let binary='';for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode.apply(null,bytes.subarray(i,i+16384));
    doc.addFileToVFS(file+'.ttf',binary);doc.addFont(file+'.ttf',family,style);
   }
@@ -58,12 +94,25 @@
   }
   await document.fonts.ready;
   doc.setFont('WReaderSans','normal');
-  const options={x:0,y:0,width:doc.internal.pageSize.getWidth()-20,windowWidth:data.width,
-   margin:[10,10,10,10],autoPaging:'text',fontFaces:[],
+  const options={x:0,y:0,width:areaW,windowWidth:data.width,
+   margin:margin.slice(),autoPaging:'text',fontFaces:[],
    html2canvas:{backgroundColor:'#ffffff',logging:false,useCORS:false,allowTaint:false,windowWidth:data.width}};
+  if(layout&&word){
+   // Force layout after the PDF fonts are actually used, then measure unzoomed content.
+   void holder.offsetHeight;await document.fonts.ready;
+   const width=Math.max(data.width,holder.scrollWidth);
+   if(layout.scale==='Original'&&width>data.width+1)throw Error('Word content is wider than the page. Choose Fit width.');
+   const factor=Math.min(areaW/width,layout.scale==='Page'?areaH/(holder.scrollHeight+8):Infinity);
+   if(factor<mm*.15)throw Error('Content would be too small. Choose Fit width.');
+   options.width=data.width*factor;
+   const extra=(areaW-options.width)/2;
+   options.margin=[mt,mr+extra,mb,ml+extra];
+  }
   const tables=holder.querySelectorAll('table');
-  const sheet=holder.querySelector('table.sheet')||(tables.length===1&&holder.textContent.trim()===tables[0].textContent.trim()?tables[0]:null);
+  const sheet=word?null:holder.querySelector('table.sheet')||(tables.length===1&&holder.textContent.trim()===tables[0].textContent.trim()?tables[0]:null);
+  let ends=[];
   if(sheet){
+   const tile=layout && (layout.scale==='Rows'||layout.scale==='Original');
    // Paginate complete row groups before painting. Generic canvas auto-paging can lose a row at a boundary.
    const rowList=Array.from(sheet.tBodies).flatMap(b=>Array.from(b.rows));
    const width=Math.ceil(Math.max(sheet.scrollWidth,sheet.getBoundingClientRect().width));
@@ -76,7 +125,7 @@
    if(data.fitSheetToPage){
     const height=sheet.getBoundingClientRect().height;
     // Fit both dimensions with a small rounding allowance; never reflow columns.
-    fitWidth=Math.max(fitWidth,(height+16)*(doc.internal.pageSize.getWidth()-20)/(doc.internal.pageSize.getHeight()-20));
+    fitWidth=Math.max(fitWidth,(height+16)*(areaW)/(areaH));
     if(!Number.isFinite(fitWidth)||fitWidth>8192)throw Error('This worksheet is too long to fit legibly on one page. Turn off Fit sheet to one page.');
    }
    holder.style.width=fitWidth+'px';
@@ -95,7 +144,7 @@
    // Keep the existing HTML renderer for images, rich content and row spans.
    function paintGrid(){
     if(!sheet.matches('table.sheet[data-preserve-columns]')||
-       savedColumns.length!==1||savedColumns[0].children.length<20||
+       savedColumns.length!==1||(!tile&&savedColumns[0].children.length<20)||
        sheet.querySelector('img,svg,canvas,td[rowspan]:not([rowspan="1"])'))return false;
     const col=Array.from(savedColumns[0].children,c=>parseFloat(c.style.width));
     if(col.some(x=>!(x>0)))return false;
@@ -124,23 +173,41 @@
          lines.some(line=>doc.getTextWidth(line)*doc.internal.scaleFactor>w-7))return false;
       h=Math.max(h,lines.length*size*1.35+8);
       const align=css.textAlign==='center'?'center':css.textAlign==='right'?'right':'left';
-      cells.push({x,w,align,lines,size,family,face,color:rgb(css.color),
+      cells.push({x,w,end:i,start:i-td.colSpan,align,lines,size,family,face,color:rgb(css.color),
        bg:css.backgroundColor.startsWith('rgba(')?null:rgb(css.backgroundColor)});
       x+=w;
      }
      if(i!==col.length)return false;
      rows.push({cells,h});height+=h;
     }
-    const pw=doc.internal.pageSize.getWidth()-20,ph=doc.internal.pageSize.getHeight()-20;
-    const scale=Math.min(pw/Math.max(sheetWidth,data.width),data.fitSheetToPage?ph/(height+2):Infinity);
+    const pw=areaW,ph=areaH;
+    const scale=tile?Math.min(mm,layout.scale==='Rows'?ph/(height+2):Infinity):
+     Math.min(pw/Math.max(sheetWidth,data.width),data.fitSheetToPage?ph/(height+2):Infinity);
     if(!rows.length||pw/scale>8192||rows.some(r=>r.h*scale>ph))return false;
+    // In actual-size or fit-rows mode wider sheets continue on the right.
+    // Only cut between columns that no merged cell crosses.
+    const blocked=new Set();
+    for(const row of rows)for(const cell of row.cells)
+     for(let j=cell.start+1;j<cell.end;j++)blocked.add(j);
+    let start=0,origin=0;
+    while(start<col.length){
+     let end=start,w=0;
+     while(end<col.length && (w+col[end])*scale<=pw+.001)w+=col[end++];
+     while(end>start && blocked.has(end))end--;
+     if(end===start)return false;
+     ends.push(end);start=end;
+    }
+    start=0;
+    for(const end of ends){
+    if(start)doc.addPage();
     doc.setLineWidth(.55*scale);doc.setDrawColor(166,178,195);
-    let y=10;
+    let y=mt;
     for(const row of rows){
      const h=row.h*scale;
-     if(y+h>ph+10){doc.addPage();y=10;}
+     if(y+h>ph+mt){doc.addPage();y=mt;}
      for(const c of row.cells){
-      const x=10+c.x*scale,w=c.w*scale;
+      if(c.start<start||c.start>=end)continue;
+      const x=ml+(c.x-origin)*scale,w=c.w*scale;
       if(c.bg)doc.setFillColor(...c.bg);
       doc.rect(x,y,w,h,c.bg?'FD':'S');
       if(!c.lines.length)continue;
@@ -153,9 +220,18 @@
      }
      y+=h;
     }
+    origin+=col.slice(start,end).reduce((x,y)=>x+y,0);
+    start=end;
+    }
     return true;
    }
    if(!paintGrid()){
+    if(tile && width>data.width) throw Error('This sheet has wide merged cells or complex formatting. Choose Fit columns or Fit to one page.');
+    if(layout?.scale==='Rows'){
+     fitWidth=Math.max(fitWidth,(sheet.getBoundingClientRect().height+16)*areaW/areaH);
+     if(fitWidth>8192)throw Error('Sheet too long to fit all rows. Choose Fit columns.');
+     holder.style.width=fitWidth+'px';options.windowWidth=options.html2canvas.windowWidth=fitWidth;
+    }
     doc.setFont('WReaderSans','normal');doc.setFontSize(16);
     if(savedColumns.length)savedColumns.forEach(n=>template.appendChild(n.cloneNode(true)));
     else {
@@ -164,7 +240,7 @@
     }
     // Retain worksheet headers on every page; the paginated body excludes THEAD.
     if(sheet.tHead)template.appendChild(sheet.tHead.cloneNode(true));
-    const pagePixels=(doc.internal.pageSize.getHeight()-20)*fitWidth/(doc.internal.pageSize.getWidth()-20);
+    const pagePixels=(areaH)*fitWidth/(areaW);
     const maximum=pagePixels-16;
     holder.replaceChildren();let box=null,table=null,body=null;const pages=[];
     function page(){box=document.createElement('div');box.className='wreader-pdf-page';box.style.width=fitWidth+'px';table=template.cloneNode(true);body=document.createElement('tbody');table.appendChild(body);box.appendChild(table);holder.appendChild(box);pages.push(box);}
@@ -183,9 +259,11 @@
     await doc.html(holder,options);
    }
   }else await doc.html(holder,options);
+  if(layout&&layout.scale==='Page'&&doc.getNumberOfPages()!==1)
+   throw Error('The content cannot fit on a single page. Choose a larger paper size or Fit width.');
   const bytes=new Uint8Array(doc.output('arraybuffer'));
   if(bytes.length>64*1024*1024)throw Error('The PDF exceeds the 64 MB export limit.');
-  window.wReaderPdf={state:'done',bytes:bytes,size:bytes.length,pages:doc.getNumberOfPages()};
+  window.wReaderPdf={state:'done',bands:ends.length>1?ends:[],bytes:bytes,size:bytes.length,pages:doc.getNumberOfPages()};
  }catch(e){window.wReaderPdf={state:'error',error:String(e&&e.message||e)}}
 })();
 window.wReaderPdfChunk=function(offset,length){

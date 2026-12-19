@@ -13,6 +13,7 @@ class ReaderApplication : Application() {
         // a new reader may already be using a fresh snapshot when this IO job runs.
         val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            java.io.File(cacheDir, "pdf-exports").listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
             cacheDir.listFiles()?.filter {
                 it.isFile && it.lastModified() < cutoff && (it.name.startsWith("pdf_") ||
                     it.name.startsWith("unlocked_") || it.name.startsWith("blw_export_"))

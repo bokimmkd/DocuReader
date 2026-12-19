@@ -207,15 +207,21 @@ function bounds(address) {
     }
     const a=one(parts[0]),b=one(parts[1] || parts[0]);return {r:a[0],c:a[1],rows:b[0]-a[0]+1,cols:b[1]-a[1]+1};
 }
-function renderSheet(ws, rowStart=1, colStart=1) {
+function renderSheet(ws, rowStart=1, colStart=1, output=null, urls=state.images) {
+    const target=output || content;
+    if (!output) {
     if (activeSheet != null) sheetViews.set(activeSheet, {zoom:targetZoom(content), x:viewport.scrollLeft, y:window.scrollY});
     activeSheet = ws.id;
     content.style.zoom='1';
     content.textContent='';
+    }
     const totalRows=Math.max(1,ws.rowCount), totalCols=Math.max(1,ws.columnCount);
     const step=Math.min(MAX_ROWS, Math.floor(MAX_CELLS/Math.min(totalCols, MAX_COLS)));
     const nRows=Math.min(totalRows,rowStart+step-1), nCols=Math.min(totalCols,colStart+MAX_COLS-1);
-    state.truncated = totalRows>step || totalCols>MAX_COLS;
+    const partial=totalRows>step || totalCols>MAX_COLS;
+    if (output && partial) throw Error('A selected sheet exceeds the preview limit. Select a smaller worksheet.');
+    if (!output) {
+    state.truncated = partial;
     paging.replaceChildren();
     if (state.truncated) {
         const move=(r,c)=>{escapeNotice();renderSheet(ws,r,c);window.scrollTo(0,0);viewport.scrollLeft=0;};
@@ -237,6 +243,7 @@ function renderSheet(ws, rowStart=1, colStart=1) {
         paging.append('Partial preview. Printing and PDF export are disabled.');
     }
     info('Formula results use cached values. Formulas are not recalculated.');
+    }
     const rows=[], cols=[], rendered=new Map();
     for(let r=rowStart;r<=nRows;r++) if(!ws.findRow(r)?.hidden)rows.push(r);
     for(let c=colStart;c<=nCols;c++) if(!ws.getColumn(c).hidden)cols.push(c);
@@ -285,7 +292,7 @@ function renderSheet(ws, rowStart=1, colStart=1) {
         }
         tbody.appendChild(row);
     }
-    table.appendChild(tbody);content.appendChild(table);
+    table.appendChild(tbody);target.appendChild(table);
     try {
         // Images are anchored to cells; display image content where worksheet drawing data is accessible.
         const drawings=typeof ws.getImages==='function'?ws.getImages():[];
@@ -298,11 +305,12 @@ function renderSheet(ws, rowStart=1, colStart=1) {
             if (!td)continue;
             const bytes=new Uint8Array(im.buffer);
             const url=URL.createObjectURL(new Blob([bytes],{type:'image/'+(im.extension==='jpg'?'jpeg':im.extension||'png')}));
-            state.images.push(url);
+            urls.push(url);
             const img=document.createElement('img');img.src=url;img.alt='Worksheet image';
             td.appendChild(img);
         }
     } catch (_) { /* Unsupported image anchor is omitted rather than altering the workbook. */ }
+    if (output) return;
     const saved = sheetViews.get(ws.id);
     applyZoom(content, saved ? saved.zoom : fitZoom(content));
     viewport.scrollLeft = saved ? saved.x : 0;
@@ -390,6 +398,19 @@ async function loadExcel(bytes) {
         const sheet=visible.find(ws=>ws.id===Number(sheetSelect.value));
         if(sheet)renderSheet(sheet);
     };
+    // The picker uses the same visible-only list as the reader. Recheck the
+    // numeric id before each export, even when restoring a saved selection.
+    window.wReaderSheets=()=>visible.map(ws=>({id:ws.id,name:ws.name,current:activeSheet===ws.id}));
+    window.wReaderRenderSheet=(id,target,urls)=>{
+        const ws=visible.find(s=>s.id===id && (!s.state || s.state==='visible'));
+        if(!ws) throw Error('Select a visible worksheet.');
+        renderSheet(ws,1,1,target,urls);
+        const setup=ws.pageSetup||{};
+        target.dataset.paper=String(setup.paperSize||'');
+        target.dataset.orientation=setup.orientation||'';
+        const m=setup.margins;
+        if(m) target.dataset.margins=JSON.stringify([m.top,m.right,m.bottom,m.left].map(v=>Number(v)*25.4));
+    };
     sheetSelect.value=String(visible[0].id);
     renderSheet(visible[0]);
 
@@ -456,11 +477,24 @@ window.validateOfficeSnapshot = function() {
 })();
 
 // Capture rendered content into a bounded local snapshot for the independent PDF engine.
-window.captureWReaderPdfSnapshot = function() {
+window.captureWReaderPdfSnapshot = function(sheetId=null) {
     window.wReaderSnapshotReady=false;window.wReaderSnapshotError='';window.wReaderSnapshotHtml='';
+    const urls=[];let host;
     (async function(){try {
-        window.validateOfficeSnapshot();
-        const source=document.getElementById('content');const clone=source.cloneNode(true);
+        let source=document.getElementById('content');
+        if(sheetId===null) window.validateOfficeSnapshot();
+        else {
+            if(!window.officeReady||!window.wReaderRenderSheet) throw Error('Wait for the workbook to load.');
+            // Measure outside the visible viewport. Never switch the selected tab,
+            // flash another sheet, or change reader zoom/scroll while exporting.
+            host=document.createElement('div');
+            host.style.cssText='position:fixed;left:-20000px;top:0;visibility:hidden;pointer-events:none;width:718px';
+            host.setAttribute('aria-hidden','true');
+            source=document.createElement('div');host.appendChild(source);document.body.appendChild(host);
+            window.wReaderRenderSheet(sheetId,source,urls);
+            await Promise.all(Array.from(source.querySelectorAll('img')).map(img=>img.decode()));
+        }
+        const clone=source.cloneNode(true);clone.id='content';
         const sourceSheet=source.querySelector('table.sheet'),copySheet=clone.querySelector('table.sheet');
         if(sourceSheet&&copySheet){
             // Column widths live in the on-screen heading, which print CSS hides.
@@ -493,5 +527,7 @@ window.captureWReaderPdfSnapshot = function() {
         clone.querySelectorAll('section.docx').forEach(page => { page.style.zoom='1';page.style.transform='none'; });
         const html=clone.outerHTML;if(html.length>24*1024*1024)throw Error('Document is too large to export.');
         window.wReaderSnapshotHtml=html;window.wReaderSnapshotReady=true;
-    }catch(e){window.wReaderSnapshotError=String(e&&e.message||e)}})();
+    }catch(e){window.wReaderSnapshotError=String(e&&e.message||e)}
+    finally {if(host)host.remove();urls.forEach(url=>URL.revokeObjectURL(url));}
+    })();
 };

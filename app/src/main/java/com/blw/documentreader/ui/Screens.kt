@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.blw.documentreader.ui
 
+import com.blw.documentreader.Usage
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
@@ -772,6 +773,22 @@ fun SettingsScreen(vm: MainViewModel, removeAds: () -> Unit, restore: () -> Unit
     val context = LocalContext.current
     var retentionInput by rememberSaveable { mutableStateOf<String?>(null) }
     var clearDialog by remember { mutableStateOf(false) }
+    var analytics by remember { mutableStateOf(Usage.enabled(context)) }
+    var usageDialog by remember { mutableStateOf(false) }
+    var usageError by remember { mutableStateOf(false) }
+    if (usageDialog) WReaderAlertDialog(onDismissRequest = { usageDialog = false },
+        title = { WReaderDialogTitle("Usage analytics") },
+        text = { Column {
+            Text("Help improve W Reader. Google Analytics for Firebase measures visits, return visits, file types opened, PDF exports, signatures and print requests. Google may process an app instance ID, device information, approximate region and app interactions.")
+            Spacer(Modifier.height(8.dp))
+            Text("We do not send file names, contents, search text or signatures. No sign-in is required. You can change this anytime. Ad choices are separate.")
+            if (usageError) Text("Could not change analytics. Please retry.", color = MaterialTheme.colorScheme.error)
+        } },
+        confirmButton = { Button(onClick = {
+            if (Usage.setEnabled(context, !analytics)) { analytics = !analytics; usageDialog = false }
+            else usageError = true
+        }) { Text(if (analytics) "Turn off" else "Turn on") } },
+        dismissButton = { TextButton(onClick = { usageDialog = false }) { Text("Cancel") } })
     val closedTest = !billingAvailable
     val priceLoading = price.contains("Loading", ignoreCase = true)
     val priceAvailable = !closedTest && !priceLoading && price.isNotBlank() &&
@@ -892,6 +909,7 @@ fun SettingsScreen(vm: MainViewModel, removeAds: () -> Unit, restore: () -> Unit
         })
         SettingsAction(Icons.Default.HelpOutline, "Help & Feedback", feedback)
         SettingsAction(Icons.Default.Shield, "Privacy Policy", privacy)
+        SettingsAction(Icons.Default.Analytics, "Usage analytics · " + if (analytics) "On" else "Off", { usageError = false; usageDialog = true })
         if (com.blw.documentreader.BuildConfig.MONETIZATION_ENABLED) SettingsAction(Icons.Default.Security, "Ad privacy options", privacyOptions)
         HorizontalDivider()
         Text("W Reader ${com.blw.documentreader.BuildConfig.VERSION_NAME} · English", fontSize = 11.sp,

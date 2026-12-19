@@ -57,5 +57,6 @@ object PdfPrint {
                 }
             }
         }, null)
+        com.blw.documentreader.Usage.printRequested(context)
     }
 }

@@ -38,8 +38,15 @@ object DirectPdf {
     private suspend fun js(web: WebView, script: String): String = suspendCancellableCoroutine { c ->
         web.evaluateJavascript(script) { if (c.isActive) c.resume(it ?: "null") }
     }
-    suspend fun officeSnapshot(web: WebView): PdfSnapshot = withContext(Dispatchers.Main.immediate) {
-        js(web, "window.captureWReaderPdfSnapshot()")
+    suspend fun visibleSheets(web: WebView): List<SheetChoice> = withContext(Dispatchers.Main.immediate) {
+        val array = org.json.JSONArray(js(web, "window.wReaderSheets()"))
+        List(array.length()) { i ->
+            val tab = array.getJSONObject(i)
+            SheetChoice(tab.getInt("id"), tab.getString("name"), tab.getBoolean("current"))
+        }
+    }
+    suspend fun officeSnapshot(web: WebView, sheetId: Int? = null): PdfSnapshot = withContext(Dispatchers.Main.immediate) {
+        js(web, "window.captureWReaderPdfSnapshot(${sheetId ?: "null"})")
         withTimeout(30000) {
             while (true) {
                 val state = JSONObject(js(web, "JSON.stringify({ready:!!window.wReaderSnapshotReady,error:window.wReaderSnapshotError||'',size:(window.wReaderSnapshotHtml||'').length})").let { JSONTokener(it).nextValue().toString() })
@@ -66,12 +73,13 @@ object DirectPdf {
         error("The reader is no longer open.")
     }
     @SuppressLint("SetJavaScriptEnabled")
-    suspend fun create(context: Context, snapshot: PdfSnapshot, landscape: Boolean, fitSheetToPage: Boolean = false): File {
+    suspend fun create(context: Context, snapshot: PdfSnapshot, landscape: Boolean, fitSheetToPage: Boolean = false, layout: OfficeLayout? = null): File {
         val root = File(context.cacheDir, "pdf-exports").also { it.mkdirs() }
         val file = File(root, UUID.randomUUID().toString() + ".pdf")
         try {
+            val bands = mutableListOf<Int>()
             if (snapshot.image) withContext(Dispatchers.IO) { image(snapshot, landscape, file) }
-            else html(context, snapshot, landscape, fitSheetToPage, file)
+            else html(context, snapshot, landscape, fitSheetToPage, file, layout, bands)
             withContext(Dispatchers.IO) {
                 require(file.length() in 8L..64L * 1024 * 1024) { "The PDF could not be created." }
                 PDDocument.load(file).use { pdf ->
@@ -79,11 +87,33 @@ object DirectPdf {
                     if (!snapshot.image) {
                         val source = Jsoup.parse(snapshot.html).apply {
                             select("style,script,[hidden],.sheet thead,.sheet .rowhead").remove()
-                        }.text()
+                        }
                         fun compact(text: String) = text.filterNot {
                             it.isWhitespace() || Character.isSpaceChar(it) || Character.getType(it) == Character.FORMAT.toInt()
                         }
-                        val expected = compact(source)
+                        val original = compact(source.text())
+                        // Horizontal slices print top to bottom before the next set of columns.
+                        val expected = if (bands.isEmpty()) original else compact(buildString {
+                            val rows = source.select("table.sheet tbody tr")
+                            var start = 0
+                            for (end in bands) {
+                                require(end > start)
+                                for (row in rows) {
+                                    var index = 0
+                                    for (cell in row.children()) {
+                                        val next = index + (cell.attr("colspan").toIntOrNull() ?: 1)
+                                        if (index in start until end) {
+                                            require(next <= end)
+                                            append(cell.text())
+                                        }
+                                        index = next
+                                    }
+                                    require(index == bands.last())
+                                }
+                                start = end
+                            }
+                        })
+                        require(expected.length == original.length) { "Incomplete worksheet layout." }
                         val actual = compact(PDFTextStripper().getText(pdf))
                         // PDF layout may add list/page labels; every source character must still occur in order.
                         var matched = 0
@@ -114,9 +144,9 @@ object DirectPdf {
         } finally { bitmap.recycle(); pdf.close() }
     }
     @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun html(context: Context, snapshot: PdfSnapshot, landscape: Boolean, fitSheetToPage: Boolean, file: File) = withContext(Dispatchers.Main.immediate) {
+    private suspend fun html(context: Context, snapshot: PdfSnapshot, landscape: Boolean, fitSheetToPage: Boolean, file: File, layout: OfficeLayout?, bands: MutableList<Int>) = withContext(Dispatchers.Main.immediate) {
         val payload = JSONObject().put("html", snapshot.html).put("css", snapshot.css).put("landscape", landscape)
-            .put("fitSheetToPage", fitSheetToPage).put("width", if (landscape) 1047 else 718).toString().toByteArray(Charsets.UTF_8)
+            .put("layout", layout?.json()).put("fitSheetToPage", fitSheetToPage).put("width", if (landscape) 1047 else 718).toString().toByteArray(Charsets.UTF_8)
         require(payload.size <= 32 * 1024 * 1024) { "Document is too large to export." }
         val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
             .addPathHandler("/export/", WebViewAssetLoader.PathHandler { path ->
@@ -141,11 +171,13 @@ object DirectPdf {
             web.loadUrl("https://appassets.androidplatform.net/assets/pdf/export.html")
             withTimeout(90000) {
                 while (true) {
-                    val raw = js(web, "window.wReaderPdf?JSON.stringify({state:window.wReaderPdf.state,error:window.wReaderPdf.error||'',size:window.wReaderPdf.size||0}):null")
+                    val raw = js(web, "window.wReaderPdf?JSON.stringify({state:window.wReaderPdf.state,error:window.wReaderPdf.error||'',size:window.wReaderPdf.size||0,bands:window.wReaderPdf.bands||[]}):null")
                     if (raw != "null") {
                         val state = JSONObject(JSONTokener(raw).nextValue().toString())
                         require(state.optString("state") != "error") { state.optString("error") }
                         if (state.optString("state") == "done") {
+                            val ends = state.getJSONArray("bands")
+                            repeat(ends.length()) { bands.add(ends.getInt(it)) }
                             val size = state.getInt("size"); require(size in 8..64*1024*1024)
                             file.outputStream().use { output ->
                                 var offset = 0

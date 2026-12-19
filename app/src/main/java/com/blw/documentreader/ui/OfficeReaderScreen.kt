@@ -108,7 +108,7 @@ fun OfficeReaderScreen(
             }
             IconButton(onClick = { showSearch = true }) { Icon(Icons.Default.Search, "Search") }
             ReaderShareMenu(onShare, onSaveLocal)
-            DocumentOutputActions(webView, name, ready, excel = type == DocumentTypes.EXCEL,
+            DocumentOutputActions(webView, name, ready, office = true, excel = type == DocumentTypes.EXCEL,
                 snapshot = { com.blw.documentreader.printing.DirectPdf.officeSnapshot(webView) },
                 prepare = { landscape, done ->
                     webView.evaluateJavascript("window.prepareOfficePrint && window.prepareOfficePrint($landscape)") { result ->

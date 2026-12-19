@@ -1,0 +1,40 @@
+package com.blw.documentreader
+
+import android.content.Context
+import android.os.Bundle
+import com.blw.documentreader.data.DocumentFormats
+import com.google.firebase.analytics.FirebaseAnalytics
+import com.google.firebase.analytics.FirebaseAnalytics.ConsentStatus
+import com.google.firebase.analytics.FirebaseAnalytics.ConsentType
+
+/** Closed event vocabulary. No document names, URLs, sheet names, signatures or user ids. */
+object Usage {
+    private fun preferences(c: Context) = c.getSharedPreferences("usage_preferences", Context.MODE_PRIVATE)
+    fun enabled(c: Context) = preferences(c).getBoolean("opt_in", false)
+
+    fun setEnabled(c: Context, enabled: Boolean): Boolean = runCatching {
+        val sdk = FirebaseAnalytics.getInstance(c.applicationContext)
+        if (!enabled) sdk.setAnalyticsCollectionEnabled(false)
+        sdk.setConsent(mapOf(
+            ConsentType.ANALYTICS_STORAGE to if (enabled) ConsentStatus.GRANTED else ConsentStatus.DENIED,
+            ConsentType.AD_STORAGE to ConsentStatus.DENIED,
+            ConsentType.AD_USER_DATA to ConsentStatus.DENIED,
+            ConsentType.AD_PERSONALIZATION to ConsentStatus.DENIED
+        ))
+        if (enabled) sdk.setAnalyticsCollectionEnabled(true) else sdk.resetAnalyticsData()
+        preferences(c).edit().putBoolean("opt_in", enabled).apply()
+        true
+    }.getOrDefault(false)
+
+    private fun log(c: Context, event: String, params: Bundle? = null) {
+        if (!enabled(c)) return
+        runCatching { FirebaseAnalytics.getInstance(c.applicationContext).logEvent(event, params) }
+    }
+    fun opened(c: Context, type: String) {
+        if (type in DocumentFormats.byExtension.values)
+            log(c, "document_open", Bundle().apply { putString("document_type", type) })
+    }
+    fun exported(c: Context) = log(c, "pdf_export")
+    fun signed(c: Context) = log(c, "pdf_signed")
+    fun printRequested(c: Context) = log(c, "print_requested")
+}

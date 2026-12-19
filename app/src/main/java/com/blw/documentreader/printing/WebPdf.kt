@@ -56,6 +56,7 @@ object WebPdf {
         }
         try {
             (web.context.getSystemService(android.content.Context.PRINT_SERVICE) as PrintManager).print(name, wrapper, attributes(landscape))
+            com.blw.documentreader.Usage.printRequested(web.context)
         } catch (error: Exception) { web.settings.textZoom = zoom; finished(); throw error }
     }
 }

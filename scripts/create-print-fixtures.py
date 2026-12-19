@@ -113,3 +113,20 @@ for row in range(3, 102):
         grid.cell(row, column, f"{row}.{column}")
 grid.cell(101, 30).value = "END_ZZ"
 grid_book.save(root / "dense-grid.xlsx")
+
+# Different orientations, hidden dimensions and non-contiguous visible sheets.
+tabs = Workbook()
+tabs.remove(tabs.active)
+for title in ("First", "Private", "Second", "Secret", "Third"):
+    sheet = tabs.create_sheet(title)
+    if title in ("Private", "Secret"):
+        sheet.sheet_state = "hidden" if title == "Private" else "veryHidden"
+    sheet.page_setup.orientation = "landscape" if title == "Third" else "portrait"
+    sheet["A1"] = title
+    sheet["A2"] = "HIDDENROW"
+    sheet["B1"] = "HIDDENCOL"
+    sheet.row_dimensions[2].hidden = True
+    sheet.column_dimensions["B"].hidden = True
+    sheet["A3"] = "Visible"
+    sheet.column_dimensions["A"].width = 20
+tabs.save(root / "tabs.xlsx")

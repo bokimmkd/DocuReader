@@ -135,6 +135,43 @@ class DirectPdfExportTest {
         }
     }
 
+    @Test fun exportVisibleWorksheetsInWorkbookOrder() = runBlocking {
+        ActivityScenario.launch(PrintTestActivity::class.java).use { scenario ->
+            lateinit var web: WebView
+            scenario.onActivity { a -> web = OfficeWebView.create(a, fixture("tabs.xlsx"), "Excel"); a.setContentView(web) }
+            try {
+                withTimeout(30000) { while (js(web, "window.officeReady===true") != "true") delay(150) }
+                val tabs = DirectPdf.visibleSheets(web)
+                assertEquals(listOf("First","Second","Third"), tabs.map { it.name })
+                assertTrue(tabs.first().current)
+                val zoom = js(web, "window.getOfficeZoom()")
+                val layout = com.blw.documentreader.printing.OfficeLayout(paper = "A5")
+                for (subset in listOf(listOf(0), listOf(2,0), listOf(0,1,2))) {
+                    val expected = subset.sorted().map { tabs[it].name }
+                    val result = com.blw.documentreader.printing.OfficeExport.prepare(web.context, web, layout,
+                        subset.map { tabs[it].id }.toSet())
+                    try {
+                        assertEquals(expected, result.labels)
+                        PDDocument.load(result.file).use { doc ->
+                            assertEquals(expected.size, doc.numberOfPages)
+                            expected.forEachIndexed { i, label ->
+                                val page = doc.getPage(i).mediaBox
+                                assertEquals(420f, minOf(page.width,page.height), 2f)
+                                assertEquals(label == "Third", page.width > page.height)
+                                val text = PDFTextStripper().apply { startPage = i+1; endPage = i+1 }.getText(doc)
+                                assertEquals(label + "Visible", text.filterNot { it.isWhitespace() })
+                            }
+                        }
+                    } finally { result.file.delete() }
+                }
+                assertEquals(tabs, DirectPdf.visibleSheets(web))
+                assertEquals(zoom, js(web, "window.getOfficeZoom()"))
+                assertTrue(runCatching { DirectPdf.officeSnapshot(web, 2) }.isFailure)
+                Unit
+            } finally { scenario.onActivity { web.destroy() } }
+        }
+    }
+
     @Test fun visibleCachedResultsAndLastRowReachPdfSnapshot() = runBlocking {
         ActivityScenario.launch(PrintTestActivity::class.java).use { scenario ->
             lateinit var web: WebView

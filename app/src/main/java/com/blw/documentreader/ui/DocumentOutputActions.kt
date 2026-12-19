@@ -22,9 +22,7 @@ import androidx.compose.ui.unit.sp
 import com.blw.documentreader.data.DocumentNames
 import com.blw.documentreader.data.DocumentTypes
 import com.blw.documentreader.pdf.PdfPrint
-import com.blw.documentreader.printing.DirectPdf
-import com.blw.documentreader.printing.PdfSnapshot
-import com.blw.documentreader.printing.WebPdf
+import com.blw.documentreader.printing.*
 import kotlinx.coroutines.*
 import kotlin.coroutines.resume
 import java.io.File
@@ -34,7 +32,7 @@ private val PdfBlue = Color(0xFF0869E8)
 /** Saves a real PDF first. Only explicit Print opens Android printing. */
 @Composable
 fun DocumentOutputActions(web: WebView, name: String, ready: Boolean, excel: Boolean = false, defaultLandscape: Boolean = excel,
-    snapshot: suspend () -> PdfSnapshot,
+    office: Boolean = false, snapshot: suspend () -> PdfSnapshot,
     prepare: (Boolean, (String?) -> Unit) -> Unit = { _, done -> done(null) },
     autoExport: Boolean = false, onAutoHandled: () -> Unit = {},
     onBusy: (Boolean) -> Unit, onSaved: (Uri, String) -> Unit,
@@ -47,7 +45,29 @@ fun DocumentOutputActions(web: WebView, name: String, ready: Boolean, excel: Boo
     var dialog by remember(web) { mutableStateOf(false) }
     var outputName by rememberSaveable(name) { mutableStateOf(name.substringBeforeLast('.', name) + ".pdf") }
     var landscape by rememberSaveable(name) { mutableStateOf(defaultLandscape) }
-    var fitSheetToPage by rememberSaveable(name) { mutableStateOf(true) }
+    var layout by remember(web) { mutableStateOf(OfficeLayout()) }
+    var sheets by remember(web) { mutableStateOf(emptyList<SheetChoice>()) }
+    var mode by remember(web) { mutableStateOf("Current sheet") }
+    var chosen by remember(web) { mutableStateOf(emptySet<Int>()) }
+    var preview by remember(web) { mutableStateOf<OfficeResult?>(null) }
+    LaunchedEffect(dialog, web) {
+        if (dialog && excel) {
+            mode = "Current sheet"
+            chosen = emptySet()
+            try {
+                val tabs = withTimeout(10000) { DirectPdf.visibleSheets(web) }
+                chosen = setOf(tabs.single { it.current }.id)
+                sheets = tabs
+            } catch (e: Exception) {
+                ensureActive()
+                dialog = false
+                report("Could not read worksheets. Reopen the workbook.")
+            }
+        } else if (!dialog) {
+            sheets = emptyList()
+            chosen = emptySet()
+        }
+    }
     var inputError by remember(web) { mutableStateOf<String?>(null) }
     var pendingName by rememberSaveable { mutableStateOf("") }
     var stagedPath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -80,13 +100,14 @@ fun DocumentOutputActions(web: WebView, name: String, ready: Boolean, excel: Boo
                     }
                     savedName = withContext(Dispatchers.IO) { DocumentTypes.displayName(context, uri) }
                     savedUri = uri.toString(); onSaved(uri, savedName)
+                    com.blw.documentreader.Usage.exported(context)
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (ex: Exception) { report("PDF was not saved: ${ex.message ?: "Choose another folder."}") }
                 finally { clearStage(); progress = null; busy(false) }
             }
         }
     }
-    DisposableEffect(web) { onDispose { job?.cancel(); onBusy(false) } }
+    DisposableEffect(web) { onDispose { job?.cancel(); preview?.file?.delete(); onBusy(false) } }
     LaunchedEffect(stagedPath) { if (stagedPath != null) busy(true) }
     BackHandler(working) { job?.cancel() }
     LaunchedEffect(autoExport, ready) { if (autoExport && ready) { dialog = true; onAutoHandled() } }
@@ -101,38 +122,58 @@ fun DocumentOutputActions(web: WebView, name: String, ready: Boolean, excel: Boo
             catch (ex: Exception) { busy(false); report("Printing unavailable: ${ex.message}") }
         }
     }) { Icon(Icons.Default.Print, "Print") }
-    if (dialog) WReaderAlertDialog(onDismissRequest = { dialog = false },
+    fun saveFile(file: File) {
+        stagedPath = file.absolutePath
+        dialog = false
+        busy(true)
+        progress = null
+        try { destination.launch(pendingName) }
+        catch (_: Exception) { clearStage(); busy(false); report("Could not open the file picker.") }
+    }
+    val valid = !excel || chosen.isNotEmpty()
+    fun generate(previewOnly: Boolean) {
+        if (!valid || working) return
+        try { pendingName = DocumentNames.renamed(outputName, "PDF") }
+        catch (ex: IllegalArgumentException) { inputError = ex.message; return }
+        busy(true)
+        progress = "Creating PDF…"
+        job = scope.launch {
+            try {
+                if (office) {
+                    val result = OfficeExport.prepare(context, web, layout, if (excel) chosen else null) { progress = it }
+                    if (previewOnly) preview = result else saveFile(result.file)
+                } else saveFile(DirectPdf.create(context, snapshot(), landscape))
+            } catch (timeout: TimeoutCancellationException) { inputError = "PDF creation timed out. Please try again." }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (ex: Exception) { inputError = "Could not create PDF: ${ex.message}" }
+            finally { progress = null; if (stagedPath == null) busy(false) }
+        }
+    }
+    preview?.let { result ->
+        OfficePreview(result, pendingName, back = { preview = null; result.file.delete() },
+            save = { if (preview != null) { preview = null; saveFile(result.file) } })
+    }
+    if (dialog && !working && preview == null) WReaderAlertDialog(onDismissRequest = { dialog = false },
         title = { WReaderDialogTitle("Save as PDF") }, shape = RoundedCornerShape(22.dp),
         containerColor = MaterialTheme.colorScheme.background, tonalElevation = 0.dp,
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(outputName, { outputName = it; inputError = null }, Modifier.fillMaxWidth(), singleLine = true,
                 label = { Text("File name") }, shape = RoundedCornerShape(10.dp), isError = inputError != null,
                 supportingText = { Text(inputError ?: "Choose where to save your PDF.") })
-            if (excel) Text("Converts the selected worksheet.", style = MaterialTheme.typography.bodySmall)
-            if (excel) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(checked = fitSheetToPage, onCheckedChange = { fitSheetToPage = it })
-                Text("Fit sheet to one page", style = MaterialTheme.typography.bodyMedium)
-            }
-            if (excel && !fitSheetToPage) Text("Fits all columns; long sheets continue on more pages.", style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (office) {
+                OutlinedButton(onClick = { generate(true) }, enabled = valid, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Visibility, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Preview PDF")
+                }
+                OfficeExportOptions(layout, { layout = it; inputError = null }, excel, mode, { mode = it },
+                    sheets, chosen) { chosen = it; inputError = null }
+            } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = !landscape, onClick = { landscape = false }, label = { Text("Portrait") })
                 FilterChip(selected = landscape, onClick = { landscape = true }, label = { Text("Landscape") })
             }
         } },
-        confirmButton = { Button(onClick = {
-            try { pendingName = DocumentNames.renamed(outputName, "PDF") }
-            catch (ex: IllegalArgumentException) { inputError = ex.message; return@Button }
-            dialog = false; busy(true); progress = "Creating PDF…"
-            job = scope.launch {
-                try {
-                    val file = DirectPdf.create(context, snapshot(), landscape, fitSheetToPage = excel && fitSheetToPage)
-                    stagedPath = file.absolutePath; progress = null; destination.launch(pendingName)
-                } catch (timeout: TimeoutCancellationException) { clearStage(); report("PDF creation timed out. Please try again.") }
-                catch (cancel: CancellationException) { clearStage(); report("PDF creation canceled."); throw cancel }
-                catch (ex: Exception) { clearStage(); report("Could not create PDF: ${ex.message}") }
-                finally { progress = null; if (stagedPath == null) busy(false) }
-            }
-        }, colors = ButtonDefaults.buttonColors(containerColor = PdfBlue, contentColor = Color.White),
+        confirmButton = { Button(enabled = valid, onClick = { generate(false) }, colors = ButtonDefaults.buttonColors(containerColor = PdfBlue, contentColor = Color.White),
             shape = RoundedCornerShape(10.dp)) { DialogActionLabel("Save PDF", Icons.Default.PictureAsPdf) } },
         dismissButton = { TextButton(onClick = { dialog = false }) { DialogActionLabel("Cancel", Icons.Default.Close) } })
     if (progress != null) WReaderAlertDialog(onDismissRequest = { job?.cancel() },

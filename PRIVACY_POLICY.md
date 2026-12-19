@@ -1,6 +1,6 @@
 # W Reader — Privacy Policy
 
-**Last updated: November 9, 2026**
+**Last updated: December 19, 2026**
 
 W Reader is an Android document reader for PDF, DOCX, XLSX, TXT, CSV, PPTX, EPUB, RTF, ODT and JPG/PNG/WebP images. This policy describes how the application handles information.
 
@@ -30,9 +30,13 @@ Ad-free Lifetime is an optional one-time purchase processed by Google Play. The 
 
 ## Internet access
 
-Document-reading tools work offline. Advertising, consent messages, and external pages require an Internet connection. If consent or advertising is unavailable, you can continue reading documents. Document contents are not uploaded by W Reader.
+Document-reading tools work offline. Optional usage analytics, advertising, consent messages, and external pages require an Internet connection. If consent or advertising is unavailable, you can continue reading documents. Document contents are not uploaded by W Reader.
 
 ## Diagnostics and analytics
+
+**Usage analytics is off by default.** If you enable it under **Settings → Usage analytics**, Google Analytics for Firebase measures sessions, return visits, successful opens by format, PDF exports, signed PDF saves and print requests. Google may process an app instance identifier, device and app information, approximate location derived from IP and app interactions, including automatic events such as ad impressions or purchases. We use these statistics to improve the app. W Reader does not assign an account ID or include document names, paths, text, worksheet names, searches or signatures in analytics. Advertising ID collection for Analytics is disabled.
+
+You can turn usage analytics off in Settings. This stops collection and resets local analytics data. It does not remove reports already collected. See [Google's privacy policy](https://policies.google.com/privacy). Ad privacy choices are separate.
 
 W Reader has no separate publisher-hosted analytics or diagnostic upload service. Google Mobile Ads may process advertising-related usage and diagnostic information as described above. Android, Google Play, and the operating system may independently collect crash or installation information under their own policies. W Reader does not deliberately include document text or filenames in diagnostic messages.
 

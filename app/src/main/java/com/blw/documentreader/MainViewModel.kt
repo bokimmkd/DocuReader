@@ -372,7 +372,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
                 recent = listOf(record) + recent.filter { it.uri != record.uri }
                 persistEntries()
                 pdfMatches = emptyList()
-                successfullyOpened = true
+                markReaderReady()
             } catch (ex: SecurityException) {
                 if (request != openRequest) return@launch
                 passwordNeeded = true
@@ -385,7 +385,12 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
         }
     }
     init { refreshAvailability() }
-    fun markReaderReady() { successfullyOpened = true }
+    fun markReaderReady() {
+        if (successfullyOpened) return
+        val doc = current ?: return
+        successfullyOpened = true
+        Usage.opened(appContext, doc.type)
+    }
     fun closeDocument() {
         openRequest++; busy = false
         if (successfullyOpened) reviewMoment++

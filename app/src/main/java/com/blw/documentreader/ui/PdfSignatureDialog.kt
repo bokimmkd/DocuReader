@@ -91,6 +91,7 @@ fun PdfSignatureDialog(uri: Uri, name: String, page: Int, onDismiss: () -> Unit,
                 withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(output,"wt")?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: error("Destination unavailable") }
                 runCatching { context.contentResolver.takePersistableUriPermission(output, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
                 savedName = DocumentTypes.displayName(context, output); onSaved(output,savedName); saved = output.toString()
+                com.blw.documentreader.Usage.signed(context)
                 file.delete(); staged = null
             } catch(e: CancellationException) { throw e }
             catch(e: Exception) { error = "PDF was not saved. Choose another folder." }
