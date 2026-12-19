@@ -58,6 +58,21 @@ class PdfFindTest {
         }
     }
 
+    @Test fun matchesAfterBlankPageKeepTheirPageIndex() = runBlocking {
+        val file = File(sample().parentFile, "find-many.pdf")
+        PDDocument.load(sample()).use { doc ->
+            val first = doc.getPage(0)
+            doc.pages.insertBefore(com.tom_roush.pdfbox.pdmodel.PDPage(), first)
+            doc.save(file)
+        }
+        PdfSession.open(context, uri(file)).use { session ->
+            val hits = session.findText("e").hits
+            assertEquals(30, hits.size)
+            assertEquals(1, hits.first().page)
+            assertEquals(2, hits.last().page)
+        }
+    }
+
     @Test fun rotatedPagesAlignWithInk() = runBlocking {
         val original = sample()
         val rotated = File(original.parentFile, "find-rotated.pdf")

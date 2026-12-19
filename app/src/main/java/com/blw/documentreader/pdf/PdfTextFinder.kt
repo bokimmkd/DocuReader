@@ -76,9 +76,10 @@ internal class PdfTextFinder(query: String, private val checkpoint: () -> Unit) 
 
     override fun endPage(page: PDPage) {
         checkpoint()
+        val content = text.toString()
         var from = 0
         while (from < text.length) {
-            val start = text.indexOf(needle, from, ignoreCase = true)
+            val start = content.indexOf(needle, from, ignoreCase = true)
             if (start < 0) break
             from = start + needle.length
             val lines = ArrayList<SearchBox>()
