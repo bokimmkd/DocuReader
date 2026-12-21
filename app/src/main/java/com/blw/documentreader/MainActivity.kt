@@ -247,12 +247,6 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun ApplicationScreen() {
-        val saveTool = rememberPdfDestination { target ->
-            if (target != null) {
-                target.custom?.let { persistIfAvailable(it) }
-                vm.saveToolTarget(target.custom)
-            }
-        }
         var tab by rememberSaveable { mutableIntStateOf(0) }
         var libraryFilter by rememberSaveable { mutableStateOf("All") }
         var pendingPdfAction by rememberSaveable { mutableStateOf<PdfLibraryAction?>(null) }
@@ -356,6 +350,12 @@ class MainActivity : ComponentActivity() {
             bodyMedium = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 17.sp),
             bodySmall = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, lineHeight = 15.sp)
         )) {
+            val saveTool = rememberPdfDestination { target ->
+                if (target != null) {
+                    target.custom?.let { persistIfAvailable(it) }
+                    vm.saveToolTarget(target.custom)
+                }
+            }
             Scaffold(
                 containerColor = readingColors?.background ?: MaterialTheme.colorScheme.background,
                 topBar = {

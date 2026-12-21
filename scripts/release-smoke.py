@@ -7,9 +7,16 @@ ROOT=Path('verification/android-print/release-smoke'); ROOT.mkdir(parents=True,e
 def adb(*args):
  return subprocess.check_output(['adb',*args],stderr=subprocess.STDOUT)
 def dump():
- adb('shell','uiautomator','dump','/sdcard/window.xml')
- raw=adb('shell','cat','/sdcard/window.xml').decode(errors='replace')
- return ET.fromstring(raw[raw.index('<?xml'):])
+ # Retry the observation only. Never replay taps or accept stale trees.
+ for attempt in range(3):
+  try:
+   adb('shell','rm','-f','/sdcard/window.xml')
+   adb('shell','uiautomator','dump','/sdcard/window.xml')
+   raw=adb('shell','cat','/sdcard/window.xml').decode(errors='replace')
+   return ET.fromstring(raw[raw.index('<?xml'):])
+  except (subprocess.CalledProcessError,ValueError,ET.ParseError):
+   if attempt==2: raise
+   time.sleep(.7)
 def match(value):
  tree=dump()
  return next((n for n in tree.iter('node') if value in (n.get('text'),n.get('content-desc'))),None)

@@ -514,6 +514,8 @@ class DirectPdfExportTest {
             d.wait(Until.findObject(By.clazz("android.widget.EditText")), 15000)!!.text = "WReader-default-export.pdf"
             click(d, By.text("Save PDF"))
             assertTrue(d.wait(Until.hasObject(By.textContains("Downloads/WReader")), 120000))
+            assertTrue(d.wait(Until.hasObject(By.text("Cancel")), 5000))
+            d.waitForIdle()
             d.takeScreenshot(File(output, "device-destination.png"))
             click(d, By.text("Save to device"))
             assertTrue(d.wait(Until.hasObject(By.text("PDF saved")), 30000))
