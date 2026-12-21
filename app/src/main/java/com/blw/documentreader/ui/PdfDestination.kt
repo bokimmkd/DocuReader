@@ -5,9 +5,6 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.Modifier
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -30,7 +27,7 @@ internal fun rememberPdfDestination(onResult: (PdfTarget?) -> Unit): PdfDestinat
             onDismissRequest = { dismiss() },
             title = { WReaderDialogTitle("Save PDF") },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
+                Column {
                     Text(name, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Text(DeviceFiles.label, style = MaterialTheme.typography.titleSmall)
                     Text("This copy stays on your device after uninstall.", style = MaterialTheme.typography.bodySmall)
