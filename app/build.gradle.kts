@@ -69,6 +69,9 @@ androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
         // The release -checkdiscard rule in proguard-rules.pro must fail if this library ever becomes reachable.
         variant.packaging.jniLibs.excludes.add("**/libandroidx.graphics.path.so")
+        // DataStore 1.1.7 ships a stripped multi-process counter. Release uses
+        // SingleProcessCoordinator. See the matching R8 guards and DEX check.
+        variant.packaging.jniLibs.excludes.add("**/libdatastore_shared_counter.so")
     }
 }
 dependencies {

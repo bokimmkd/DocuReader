@@ -72,6 +72,8 @@ jobs:
           else
             gradle :app:testDebugUnitTest :app:bundleRelease :app:assembleQa :app:assembleQaAndroidTest -PreaderTestBuildType=qa --stacktrace --no-daemon
           fi
+      - name: Verify the release does not need or package DataStore JNI
+        run: python scripts/check-datastore-jni.py app/build/outputs/bundle/release/app-release.aab app/build/outputs/mapping/release/usage.txt
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
