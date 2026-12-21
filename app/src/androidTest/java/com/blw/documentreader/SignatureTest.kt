@@ -208,6 +208,8 @@ class SignatureTest {
                 screenshot("signature-placement-zoomed.png")
                 click("Fit")
                 click("Save signed copy")
+                assertTrue(device.wait(Until.hasObject(By.text("Choose another folder")),30000))
+                click("Choose another folder")
                 assertNotNull("System PDF save picker must open",device.wait(Until.findObject(By.pkg(java.util.regex.Pattern.compile("com\\..*documentsui")).clazz("android.widget.EditText")),30000))
                 device.pressBack();assertNotNull(device.wait(Until.findObject(By.desc("Signature placement preview")),10000))
                 assertFalse(device.hasObject(By.text("PDF saved")));assertArrayEquals(original,input.readBytes())
@@ -250,6 +252,8 @@ class SignatureTest {
                 assertNotNull(device.wait(Until.findObject(By.desc("Signature placement preview")),20000))
                 screenshot("signature-placement-dark.png")
                 click("Save signed copy")
+                assertTrue(device.wait(Until.hasObject(By.text("Choose another folder")),30000))
+                click("Choose another folder")
                 val field=device.wait(Until.findObject(By.pkg(java.util.regex.Pattern.compile("com\\..*documentsui")).clazz("android.widget.EditText")),30000)
                 assertNotNull("Signature must use file-save picker",field)
                 field!!.text="WReader-signature-${System.nanoTime()}.pdf"

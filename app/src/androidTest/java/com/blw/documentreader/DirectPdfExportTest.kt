@@ -468,6 +468,7 @@ class DirectPdfExportTest {
             assertTrue("Convert button did not open Save dialog", visible)
             d.wait(Until.findObject(By.clazz("android.widget.EditText")), 15000)!!.text = "WReader-direct-export.pdf"
             click(d, By.text("Save PDF"))
+            click(d, By.text("Choose another folder"), 120000)
             val field = d.wait(Until.findObject(By.clazz("android.widget.EditText")), 120000)
             assertNotNull("Expected file-save picker, not a printer dialog", field)
             assertTrue("Wrong destination UI: ${d.currentPackageName}", d.currentPackageName.orEmpty().endsWith("documentsui"))
@@ -490,6 +491,7 @@ class DirectPdfExportTest {
             click(d, By.desc("Convert to PDF").enabled(true))
             d.wait(Until.findObject(By.clazz("android.widget.EditText")), 15000)!!.text = "WReader-open-export.pdf"
             click(d, By.text("Save PDF"))
+            click(d, By.text("Choose another folder"), 120000)
             val nextField = d.wait(Until.findObject(By.clazz("android.widget.EditText")), 120000)
             assertNotNull(nextField); nextField!!.text = "WReader-open-export.pdf"
             click(d, By.text(java.util.regex.Pattern.compile("SAVE", java.util.regex.Pattern.CASE_INSENSITIVE)))
@@ -499,6 +501,7 @@ class DirectPdfExportTest {
             click(d, By.desc("Convert to PDF").enabled(true))
             d.wait(Until.findObject(By.clazz("android.widget.EditText")), 15000)!!.text = "WReader-print-export.pdf"
             click(d, By.text("Save PDF"))
+            click(d, By.text("Choose another folder"), 120000)
             val printField = d.wait(Until.findObject(By.clazz("android.widget.EditText")), 120000)
             assertNotNull(printField); printField!!.text = "WReader-print-export.pdf"
             click(d, By.text(java.util.regex.Pattern.compile("SAVE", java.util.regex.Pattern.CASE_INSENSITIVE)))
@@ -507,7 +510,24 @@ class DirectPdfExportTest {
             assertTrue("Print must open only after explicit action", d.wait(Until.hasObject(By.pkg("com.android.printspooler")), 30000))
             d.pressBack()
             assertTrue(d.wait(Until.hasObject(By.desc("Convert to PDF").enabled(true)), 15000))
+            click(d, By.desc("Convert to PDF").enabled(true))
+            d.wait(Until.findObject(By.clazz("android.widget.EditText")), 15000)!!.text = "WReader-default-export.pdf"
+            click(d, By.text("Save PDF"))
+            assertTrue(d.wait(Until.hasObject(By.textContains("Downloads/WReader")), 120000))
+            d.takeScreenshot(File(output, "device-destination.png"))
+            click(d, By.text("Save to device"))
+            assertTrue(d.wait(Until.hasObject(By.text("PDF saved")), 30000))
+            s.onActivity { a ->
+                val uri = requireNotNull(a.saved)
+                assertEquals("media", uri.authority)
+                assertTrue(com.blw.documentreader.data.DocumentStore(context).load().any { it.uri == uri.toString() && it.savedOnDevice })
+                val copy = File(output,"ui-device-word.pdf")
+                copy.writeBytes(context.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+                assertTrue(info(copy).second.contains("WORD_END"))
+            }
+            click(d, By.text("Done"))
             click(d, By.desc("Convert to PDF").enabled(true)); click(d, By.text("Save PDF"))
+            click(d, By.text("Choose another folder"), 120000)
             assertNotNull(d.wait(Until.findObject(By.clazz("android.widget.EditText")), 120000))
             d.pressBack()
             assertTrue(d.wait(Until.hasObject(By.text("PDF save canceled.")), 15000))

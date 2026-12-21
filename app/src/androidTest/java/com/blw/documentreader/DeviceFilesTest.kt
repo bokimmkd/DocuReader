@@ -17,6 +17,43 @@ class DeviceFilesTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val resolver = context.contentResolver
 
+    @Test fun mixedBatchPreservesPrivateSourceAndReportsFailures() {
+        val store = DocumentStore(context)
+        val before = store.load()
+        val src = java.io.File.createTempFile("test-", ".txt", context.cacheDir).apply { writeText("Содржина") }
+        val privateDoc = DocumentEntry(Uri.fromFile(src).toString(), src.name, "TXT", savedLocally = true, tags = "test")
+        val missing = DocumentEntry(Uri.fromFile(java.io.File(context.cacheDir, src.name + ".missing")).toString(), "missing.txt", "TXT")
+        val inst = InstrumentationRegistry.getInstrumentation()
+        var output: Uri? = null
+        try {
+            store.save(listOf(privateDoc, missing))
+            val vm = MainViewModel(context.applicationContext as android.app.Application)
+            inst.runOnMainSync { vm.saveToDevice(setOf(privateDoc.uri,missing.uri)) }
+            val end = android.os.SystemClock.uptimeMillis() + 20000
+            var result: String? = null
+            while (result == null && android.os.SystemClock.uptimeMillis() < end) {
+                Thread.sleep(100)
+                inst.runOnMainSync { result = vm.exportSummary }
+            }
+            assertTrue(result.orEmpty().contains("Saved 1 of 2"))
+            assertTrue(result.orEmpty().contains("missing.txt"))
+            val records = store.load()
+            assertTrue(records.contains(privateDoc))
+            assertTrue(records.contains(missing))
+            val written = records.single { it.savedOnDevice }
+            output = Uri.parse(written.uri)
+            assertEquals("test", written.tags)
+            assertEquals("Содржина", src.readText())
+            inst.runOnMainSync { vm.clearRecent() }
+            assertTrue(store.load().any { it.savedOnDevice })
+            assertEquals("Содржина", requireNotNull(resolver.openInputStream(output)).bufferedReader().use { it.readText() })
+        } finally {
+            output?.let { resolver.delete(it, null, null) }
+            store.save(before)
+            src.delete()
+        }
+    }
+
     @Test fun duplicatesAndFailure() {
         runBlocking {
             val name = "QA-" + System.nanoTime() + ".txt"

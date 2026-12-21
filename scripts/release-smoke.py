@@ -143,7 +143,10 @@ def main():
  tap('Cancel');await_node('Share options');tap('Back');await_node('Open document')
  # Bring the image back to the top of Recent for the existing promotion test.
  open_file('release-image.png');await_node('Print',enabled=True);adb('shell','input','keyevent','KEYCODE_BACK');await_node('Open document')
- tap('Library');tap('Recent');await_node('release-image.png');tap('Document actions');tap('Save to Library');await_text('Saved privately');capture('saved-library');tap('Document actions');tap('Rename');tap('Uncategorized');menu_item('New category');capture('category-menu');adb('shell','input','keyevent','KEYCODE_BACK');tap('Cancel')
+ tap('Library');tap('Recent');await_node('release-image.png');tap('Document actions');tap('Save to Library');await_text('Saved privately');capture('saved-library')
+ tap('Document actions');tap('Save to device');await_text('Saved 1 of 1 to Downloads/WReader');capture('device-save');tap('Done')
+ assert adb('exec-out','cat','/sdcard/Download/WReader/release-image.png')==(assets/'picture.png').read_bytes()
+ tap('Document actions');tap('Rename');tap('Uncategorized');menu_item('New category');capture('category-menu');adb('shell','input','keyevent','KEYCODE_BACK');tap('Cancel')
  tap('Document actions');tap('Remove from Library');tap('Remove');tap('Undo');await_node('release-image.png');capture('library-removal-undo')
  # Match the reported phone's full logical viewport. The app manages the
  # actual banner slot; subtracting another banner from the display double-counts it.

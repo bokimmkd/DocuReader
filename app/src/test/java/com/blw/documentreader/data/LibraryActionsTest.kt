@@ -26,6 +26,6 @@ class LibraryActionsTest {
         assertEquals(d.uri,out.uri);assertEquals("Uncategorized",out.category)
     }
     @Test fun adsCountDocumentsRatherThanAdapterRows() {
-        assertEquals(listOf(5,15,25,35), (1..36).filter(LibraryActions::adAfter))
+        assertEquals(listOf(4,14,24,34), (1..36).filter { LibraryActions.adAfter(it, LibraryActions.firstAd(500f)) })
     }
 }

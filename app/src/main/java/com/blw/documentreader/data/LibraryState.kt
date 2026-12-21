@@ -21,5 +21,5 @@ object LibraryActions {
     }
     // Leave room for the inline banner, its separators and the start of the following row.
     fun firstAd(heightDp: Float) = if (heightDp >= 4 * 47 + 215 + 24) 4 else 3
-    fun adAfter(documentCount: Int, first: Int = 5) = documentCount >= first && (documentCount - first) % 10 == 0
+    fun adAfter(documentCount: Int, first: Int) = documentCount >= first && (documentCount - first) % 10 == 0
 }
