@@ -93,9 +93,6 @@ class MainActivity : ComponentActivity() {
     private val addTool = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) { persistIfAvailable(uri); vm.importTool(uri, true) }
     }
-    private val saveTool = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
-        if (uri != null) vm.saveTool(uri)
-    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // The retained ViewModel owns both the active document and delivery of
@@ -250,6 +247,12 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun ApplicationScreen() {
+        val saveTool = rememberPdfDestination { target ->
+            if (target != null) {
+                target.custom?.let { persistIfAvailable(it) }
+                vm.saveToolTarget(target.custom)
+            }
+        }
         var tab by rememberSaveable { mutableIntStateOf(0) }
         var libraryFilter by rememberSaveable { mutableStateOf("All") }
         var pendingPdfAction by rememberSaveable { mutableStateOf<PdfLibraryAction?>(null) }
@@ -581,4 +584,3 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 }
-

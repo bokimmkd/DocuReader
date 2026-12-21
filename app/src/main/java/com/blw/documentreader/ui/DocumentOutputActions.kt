@@ -81,23 +81,16 @@ fun DocumentOutputActions(web: WebView, name: String, ready: Boolean, excel: Boo
         return file
     }
     fun clearStage() { runCatching { staged().delete() }; stagedPath = null }
-    val destination = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
-        if (uri == null) { clearStage(); progress = null; busy(false); report("PDF save canceled.") }
+    val destination = rememberPdfDestination { target ->
+        if (target == null) { clearStage(); progress = null; busy(false); report("PDF save canceled.") }
         else {
             busy(true); progress = "Saving PDF…"
             job = scope.launch {
                 try {
                     val file = staged()
-                    runCatching { context.contentResolver.takePersistableUriPermission(uri,
+                    val uri = com.blw.documentreader.data.DeviceFiles.savePdf(context, file, pendingName, target.custom)
+                    if (target.custom != null) runCatching { context.contentResolver.takePersistableUriPermission(uri,
                         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
-                    withContext(Dispatchers.IO) {
-                        context.contentResolver.openOutputStream(uri, "wt")?.use { output ->
-                            file.inputStream().use { input ->
-                                val buf = ByteArray(64*1024)
-                                while (true) { ensureActive(); val n = input.read(buf); if (n < 0) break; output.write(buf, 0, n) }
-                            }
-                        } ?: error("The chosen folder could not be written.")
-                    }
                     savedName = withContext(Dispatchers.IO) { DocumentTypes.displayName(context, uri) }
                     savedUri = uri.toString(); onSaved(uri, savedName)
                     com.blw.documentreader.Usage.exported(context)

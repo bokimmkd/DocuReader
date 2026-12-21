@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.blw.documentreader.data.DeviceFiles
 import com.blw.documentreader.data.DocumentEntry
 import com.blw.documentreader.data.DocumentStore
 import com.blw.documentreader.data.DocumentTypes
@@ -128,7 +129,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
                 require(recent.none { it.uri == uri.toString() && it.uri != doc.uri }) { "That file is already in Library." }
                 require(recent.any { it.uri == doc.uri }) { "Library entry removed." }
                 store.copyReadingState(doc.uri, uri.toString())
-                recent = recent.map { if (it.uri == doc.uri) it.copy(uri = uri.toString(), savedLocally = false, temporaryCopy = false, inLibrary = true, addedAt = maxOf(1L, it.addedAt)) else it }
+                recent = recent.map { if (it.uri == doc.uri) it.copy(uri = uri.toString(), savedLocally = false, savedOnDevice = false, temporaryCopy = false, inLibrary = true, addedAt = maxOf(1L, it.addedAt)) else it }
                 unavailable.remove(doc.uri); unavailable.remove(uri.toString()); persistEntries()
                 report("File located. Name, category, tags and favorite are kept.")
             } catch (cancel: CancellationException) { throw cancel }
@@ -184,7 +185,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
         releaseExpired(expired)
     }
     fun favorite(doc: DocumentEntry) {
-        if (!doc.favorite && !doc.savedLocally) {
+        if (!doc.favorite && !doc.savedLocally && !doc.savedOnDevice) {
             saveToLibrary(Uri.parse(doc.uri), doc, makeFavorite = true, reveal = false)
             return
         }
@@ -208,6 +209,49 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
         persistEntries()
         message = "Document saved."
         return true
+    }
+    var exportSummary by mutableStateOf<String?>(null)
+    var deviceProgress by mutableStateOf<String?>(null); private set
+
+    fun saveToDevice(uris: Set<String>, tree: Uri? = null) {
+        if (busy || uris.isEmpty()) return
+        busy = true
+        val documents = recent.filter { it.uri in uris }
+        deviceProgress = "Preparing files…"
+        viewModelScope.launch {
+            val failed = mutableListOf<String>()
+            val written = mutableListOf<String>()
+            try {
+                val folder = tree?.let { withContext(Dispatchers.IO) { DeviceFiles.legacyFolder(appContext, it) } }
+                for ((index, entry) in documents.withIndex()) {
+                    deviceProgress = "Saving " + (index + 1) + " of " + documents.size + "…"
+                    try {
+                        val dest = DeviceFiles.copy(appContext, entry, folder)
+                        val actual = withContext(Dispatchers.IO) { DocumentTypes.displayName(appContext, dest) }
+                        val keepSource = entry.isSaved
+                        val copy = entry.copy(uri = dest.toString(), name = actual, savedLocally = false,
+                            savedOnDevice = true, inLibrary = true, temporaryCopy = false,
+                            openedAt = if (keepSource) 0L else entry.openedAt,
+                            addedAt = System.currentTimeMillis(), sourceUris = emptyList())
+                        store.copyReadingState(entry.uri, copy.uri)
+                        recent = listOf(copy) + recent.filterNot { it.uri == copy.uri || (!keepSource && it.uri == entry.uri) }
+                        persistEntries()
+                        written.add(actual)
+                        if (!keepSource) releaseExpired(listOf(entry))
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { failed.add(entry.name) }
+                }
+                val location = if (tree == null) DeviceFiles.label else "WReader in the selected folder"
+                exportSummary = buildString {
+                    append("Saved " + written.size + " of " + uris.size + " to " + location)
+                    if (written.isNotEmpty()) append("\n\n" + written.joinToString("\n"))
+                    if (failed.isNotEmpty()) append("\n\nCould not save\n" + failed.joinToString("\n") + "\nCheck file access and free space.")
+                    if (documents.size < uris.size) append("\nSome selected entries are no longer available.")
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { exportSummary = "Cannot access the selected folder. Choose a writable folder." }
+            finally { deviceProgress = null; busy = false }
+        }
     }
     /** Explicit user opt-in. Keep copies in app-private storage without changing source. */
     fun saveToLibrary(uri: Uri, document: DocumentEntry? = null, makeFavorite: Boolean = false, reveal: Boolean = true) {
@@ -243,7 +287,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
                 unavailable.remove(newEntry.uri)
                 persistEntries()
                 if (reveal) libraryReveal++
-                message = "Saved locally. Available offline in Library."
+                message = "Saved privately in Library."
             } catch (ex: Exception) {
                 message = "Could not save Library copy: ${ex.message ?: "Check access and storage."}"
             } finally { busy = false }
@@ -256,7 +300,8 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
         val record = DocumentEntry(uri.toString(), DocumentNames.renamed(name, DocumentTypes.PDF), DocumentTypes.PDF,
             existing?.favorite ?: false, existing?.lastPage ?: 0, existing?.openedAt ?: 0L,
             existing?.category ?: source?.category ?: "Uncategorized", existing?.tags ?: source?.tags ?: "",
-            existing?.savedLocally ?: false, existing?.addedAt?.takeIf { it > 0L } ?: System.currentTimeMillis())
+            existing?.savedLocally ?: false, existing?.addedAt?.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            savedOnDevice = uri.authority == "media")
         recent = listOf(record) + recent.filterNot { it.uri == record.uri }
         persistEntries(); libraryReveal++; message = "PDF saved to Library."
     }
@@ -290,7 +335,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
                     persistEntries()
                 }
                 val existing = migrated ?: known
-                if (retainTemporary && existing?.savedLocally != true && existing?.temporaryCopy != true &&
+                if (retainTemporary && existing?.savedOnDevice != true && existing?.savedLocally != true && existing?.temporaryCopy != true &&
                     requestedUri.authority != "${appContext.packageName}.files") {
                     // Copy only supported attachments, while the messaging app's
                     // temporary URI permission is still valid. Keep source aliases
@@ -347,7 +392,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
             val record = DocumentEntry(
                 uri.toString(), name, type, existing?.favorite ?: false,
                 0, System.currentTimeMillis(), existing?.category ?: "Uncategorized",
-                existing?.tags ?: "", existing?.savedLocally ?: false, existing?.addedAt ?: 0L, (existing?.sourceUris.orEmpty() + keys).distinct(), existing?.inLibrary ?: false, existing?.temporaryCopy ?: false
+                existing?.tags ?: "", existing?.savedLocally ?: false, existing?.addedAt ?: 0L, (existing?.sourceUris.orEmpty() + keys).distinct(), existing?.inLibrary ?: false, existing?.temporaryCopy ?: false, existing?.savedOnDevice ?: false
             )
             current = record
             recent = listOf(record) + recent.filter { it.uri != record.uri }
@@ -366,7 +411,7 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
                 val record = DocumentEntry(uri.toString(), name, type, existing?.favorite ?: false,
                     if (remember) existing?.lastPage ?: 0 else 0,
                     System.currentTimeMillis(), existing?.category ?: "Uncategorized",
-                    existing?.tags ?: "", existing?.savedLocally ?: false, existing?.addedAt ?: 0L, (existing?.sourceUris.orEmpty() + keys).distinct(), existing?.inLibrary ?: false, existing?.temporaryCopy ?: false)
+                    existing?.tags ?: "", existing?.savedLocally ?: false, existing?.addedAt ?: 0L, (existing?.sourceUris.orEmpty() + keys).distinct(), existing?.inLibrary ?: false, existing?.temporaryCopy ?: false, existing?.savedOnDevice ?: false)
                 current = record
                 recent = listOf(record) + recent.filter { it.uri != record.uri }
                 persistEntries()
@@ -443,12 +488,22 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
         if (toolPages.size <= 1) message = "A document must contain at least one page."
         else toolPages.removeAt(index)
     }
-    fun saveTool(uri: Uri) {
+    fun saveTool(uri: Uri) = saveToolTarget(uri)
+    fun saveToolTarget(custom: Uri?) {
         if (toolPages.isEmpty()) { message = "No pages to export"; return }
         busy = true
         val snapshot = toolPages.toList()
         viewModelScope.launch {
-            try { toolEngine.save(snapshot, uri); toolSaveResult = uri; reviewMoment++; message = "New PDF saved. The original documents were not changed." }
+            try {
+                val uri = if (custom != null) {
+                    toolEngine.save(snapshot, custom)
+                    custom
+                } else DeviceFiles.create(appContext, "WReader_edited.pdf", "PDF") { toolEngine.save(snapshot, it) }
+                registerSavedPdf(uri, withContext(Dispatchers.IO) { DocumentTypes.displayName(appContext, uri) })
+                toolSaveResult = uri
+                reviewMoment++
+                message = "New PDF saved. The original documents were not changed."
+            } catch (e: CancellationException) { throw e }
             catch (_: Exception) { message = "Could not save PDF. Check the destination and free space." }
             finally { busy = false }
         }

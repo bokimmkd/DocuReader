@@ -8,7 +8,9 @@ From My Files, Downloads or an email/message attachment, choose Open with → W 
 
 ## Home, Library and Recent
 
-Home format buttons open matching Library items; they do not scan the whole phone. Library → Add keeps an offline copy, reveals it and preserves the original. Recent contains opened documents. Clear Recent History retains favorites, saved Library copies and PDFs saved from W Reader. App-private copies can be lost when clearing app storage or uninstalling.
+Home format buttons open matching Library items; they do not scan the whole phone. Library → Add keeps an offline copy, reveals it and preserves the original. Recent contains opened documents. Clear Recent History retains favorites, saved Library copies and PDFs saved from W Reader. Use the menu in Recent or Saved → Save to Library to keep a private copy. App-private copies can be lost when clearing app storage or uninstalling.
+
+For files you want to keep outside the app, choose Recent or Saved → ⋮ → Save to device. For more files use Select, mark the documents, then tap the download arrow. Check the results for filenames and any failures. On Android 10 or later look under Downloads/WReader in your file manager. Earlier versions ask you to select a parent folder. Existing files are preserved. Private copies remain private unless you explicitly export them. Removing a Library entry does not delete the exported file.
 
 ## Names, categories and tags
 
@@ -28,7 +30,7 @@ Tap the printer at the top right of the reader. Android's system print preview o
 
 ## Convert to PDF
 
-In Library, open a supported non-PDF document's menu → Convert to PDF. You can also use Tools → Convert to PDF or the PDF icon in a non-PDF reader. Choose a name and portrait/landscape, then Save PDF. W Reader creates the PDF locally and opens the Android file-save picker. Choose your folder and Save. A PDF saved dialog then offers Open, Share and Print. The saved PDF is added to Library with its chosen filename; no printer is needed to save. The original document stays unchanged. Canceling the folder picker does not report save success. Keep offline copy creates an additional private copy if you want protection against the destination provider becoming unavailable.
+In Library, open a supported non-PDF document's menu → Convert to PDF. You can also use Tools → Convert to PDF or the PDF icon in a non-PDF reader. Choose a name and portrait/landscape, then Save PDF. Choose Save to device for Downloads/WReader or Choose another folder for the system picker. On older Android versions use the system picker directly. These choices also apply to signed, stamped and reorganized PDFs. A PDF saved dialog then offers Open, Share and Print. The saved PDF is added to Library with its chosen filename; no printer is needed to save. The original document stays unchanged. Canceling the folder picker does not report save success. Save to Library creates an additional private copy if you want protection against the destination provider becoming unavailable.
 
 For Word and Excel, choose Original, A4, A5, Letter or Legal paper, orientation, margins and scale. Original uses supported source settings where available, with A4 and normal margins as fallbacks. Choose Preview PDF to review the exact output. Use Back to options to adjust it. Fit to one page can make small print difficult to read.
 

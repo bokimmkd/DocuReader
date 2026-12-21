@@ -81,14 +81,14 @@ fun PdfSignatureDialog(uri: Uri, name: String, page: Int, onDismiss: () -> Unit,
             catch(e: Exception) { error = "Could not preview this PDF. Choose an unprotected, available file." }
         }
     }
-    val destination = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { output ->
-        if(output == null) { working = false; onBusy(false); staged?.let { File(it).delete() }; staged = null }
+    val destination = rememberPdfDestination { target ->
+        if(target == null) { working = false; onBusy(false); staged?.let { File(it).delete() }; staged = null }
         else scope.launch {
             try {
-                require(output != uri) { "Choose a new file for the signed copy." }
+                require(target.custom != uri) { "Choose a new file for the signed copy." }
                 val file = File(requireNotNull(staged)).canonicalFile
                 require(file.parentFile == File(context.cacheDir,"pdf-exports").canonicalFile && file.isFile)
-                withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(output,"wt")?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: error("Destination unavailable") }
+                val output = com.blw.documentreader.data.DeviceFiles.savePdf(context, file, filename, target.custom)
                 runCatching { context.contentResolver.takePersistableUriPermission(output, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
                 savedName = DocumentTypes.displayName(context, output); onSaved(output,savedName); saved = output.toString()
                 com.blw.documentreader.Usage.signed(context)

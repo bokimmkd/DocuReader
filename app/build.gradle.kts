@@ -10,8 +10,8 @@ android {
         applicationId = "com.blw.wreader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 27
-        versionName = "0.1.25-closed"
+        versionCode = 28
+        versionName = "0.1.26-closed"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
@@ -76,6 +76,7 @@ dependencies {
     implementation("com.google.firebase:firebase-analytics")
     implementation(platform("androidx.compose:compose-bom:2025.08.00"))
     implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.documentfile:documentfile:1.1.0")
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.fragment:fragment:1.8.9")
     implementation("androidx.webkit:webkit:1.13.0")

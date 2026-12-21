@@ -111,14 +111,14 @@ fun PdfStampDialog(uri: Uri, name: String, page: Int, onDismiss: () -> Unit, onB
     var preview by remember { mutableStateOf<Bitmap?>(null) }; var error by remember { mutableStateOf<String?>(null) }
     fun clearPreview() { staged?.let { File(it).delete() }; staged = null; preview = null; error = null }
     DisposableEffect(Unit) { onDispose { onBusy(false) } }
-    val destination = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { output ->
-        if (output == null) { working = false; onBusy(false) }
+    val destination = rememberPdfDestination { target ->
+        if (target == null) { working = false; onBusy(false) }
         else scope.launch {
             working = true; onBusy(true)
             try {
                 val source = File(requireNotNull(staged)).canonicalFile
                 require(source.parentFile == File(context.cacheDir, "pdf-exports").canonicalFile && source.isFile)
-                withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(output,"wt")?.use { out -> source.inputStream().use { it.copyTo(out) } } ?: error("Folder unavailable") }
+                val output = com.blw.documentreader.data.DeviceFiles.savePdf(context, source, filename, target.custom)
                 runCatching { context.contentResolver.takePersistableUriPermission(output, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
                 savedName = DocumentTypes.displayName(context, output); onSaved(output, savedName); saved = output.toString(); clearPreview()
             } catch (cancel: CancellationException) { throw cancel }

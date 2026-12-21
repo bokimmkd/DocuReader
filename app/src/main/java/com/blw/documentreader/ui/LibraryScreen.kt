@@ -120,6 +120,38 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
     LaunchedEffect(listState) { snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
         .collect { (i, offset) -> vm.libraryState(vm.libraryState.copy(index = i, offset = offset)) } }
     var selected by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var pendingDevice by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val context = vm.getApplication<android.app.Application>()
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            vm.saveToDevice(pendingDevice.toSet(), uri)
+            selected = arrayListOf()
+        }
+        pendingDevice = arrayListOf()
+    }
+    fun exportToDevice(ids: Set<String>) {
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            vm.saveToDevice(ids)
+            selected = arrayListOf()
+        } else {
+            pendingDevice = ArrayList(ids)
+            try { folderPicker.launch(null) }
+            catch (_: android.content.ActivityNotFoundException) { vm.exportSummary = "No folder picker available." }
+        }
+    }
+    vm.deviceProgress?.let { status ->
+        AlertDialog(onDismissRequest = {}, confirmButton = {}, title = { Text(status) },
+            text = { LinearProgressIndicator(Modifier.fillMaxWidth()) })
+    }
+    vm.exportSummary?.let { summary ->
+        AlertDialog(onDismissRequest = { vm.exportSummary = null },
+            title = { Text("Save to device") },
+            text = { Text(summary, Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { TextButton(onClick = { vm.exportSummary = null }) { Text("Done") } })
+    }
     var remove by remember { mutableStateOf<Set<String>?>(null) }
     var bulkAction by remember { mutableStateOf<String?>(null) }
     var bulkValue by remember { mutableStateOf("") }
@@ -149,8 +181,10 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
         newTags = doc.tags
         editError = null
     }
-    val data = vm.recent.filter {
-        (if (collection == "Recent") it.isRecent(days = vm.recentDays) else it.isSaved) &&
+    val allEntries = vm.recent.filter {
+        if (collection == "Recent") it.isRecent(days = vm.recentDays) else it.isSaved
+    }
+    val data = allEntries.filter {
         (filter == "All" || filter == "Recent" && it.isRecent(days = vm.recentDays) ||
             filter == "Favorites" && it.favorite || com.blw.documentreader.data.DocumentFormats.matches(filter,it.type)) &&
         (category == "All categories" || it.category == category) &&
@@ -177,7 +211,9 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
                     vm.recentDays == 1 -> "Last 24 hours"
                     else -> "Last ${vm.recentDays} days"
                 }
-                Text("${entries.size} documents · $period", fontSize = 10.sp, lineHeight = 13.sp,
+                val count = if (filter != "All" || search.isNotBlank() || category != "All categories" || tag != "All tags")
+                    entries.size.toString() + " of " + allEntries.size else entries.size.toString()
+                Text("$count documents · $period", fontSize = 10.sp, lineHeight = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = { manageCategories = true }) { Icon(Icons.Default.FolderOpen, "Manage categories", Modifier.size(20.dp)) }
@@ -246,6 +282,9 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
                 IconButton(onClick = { selected = arrayListOf() }) { Icon(Icons.Default.Close, "Cancel selection") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                LibrarySelectionAction("Save to device", { exportToDevice(selected.toSet()) }) {
+                    Icon(Icons.Default.Download, "Save to device")
+                }
                 LibrarySelectionAction("Assign category", { bulkValue = ""; bulkAction = "Category" }) {
                     Icon(Icons.Default.FolderOpen, "Assign category")
                 }
@@ -269,7 +308,9 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
                 Text("Add documents, books or images.", fontSize = 11.sp, lineHeight = 15.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        } else LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = 8.dp)) {
+        } else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+          val firstAd = LibraryActions.firstAd(maxHeight.value)
+          LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 8.dp)) {
             entries.forEachIndexed { index, doc ->
               item(key = doc.uri) {
                 LaunchedEffect(doc.uri, vm.availabilityEpoch) { vm.checkAvailability(doc) }
@@ -302,7 +343,7 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
                             if (missing) append("File unavailable · ")
                             append(doc.category)
                             if (doc.tags.isNotBlank()) append(" · ${doc.tags}")
-                            append(if (doc.savedLocally) " · Saved locally" else if (doc.temporaryCopy) " · Temporary copy" else " · Linked")
+                            append(if (doc.savedLocally) " · Saved privately" else if (doc.savedOnDevice) " · Saved on device" else if (doc.temporaryCopy) " · Temporary copy" else " · Linked")
                         }, fontSize = 10.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -331,7 +372,9 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
                                 { menu = false; onBookMode(doc) }, enabled = !missing)
                             DocumentActionItem("Rename", Icons.Default.DriveFileRenameOutline, { menu = false; edit(doc) })
                             DocumentActionItem("Category & tags", Icons.Default.Label, { menu = false; edit(doc) })
-                            if (!doc.savedLocally) DocumentActionItem("Save locally", Icons.Default.Download,
+                            DocumentActionItem("Save to device", Icons.Default.Download,
+                                { menu = false; exportToDevice(setOf(doc.uri)) }, enabled = !missing)
+                            if (!doc.savedLocally) DocumentActionItem("Save to Library", Icons.Default.FolderOpen,
                                 { menu = false; vm.saveToLibrary(Uri.parse(doc.uri), doc) })
                             DocumentActionItem("Locate file", Icons.Default.FolderOpen, { menu = false; onLocate(doc) })
                             HorizontalDivider()
@@ -356,8 +399,9 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
               }
-              if (showAds && selected.isEmpty() && LibraryActions.adAfter(index + 1)) item(key = "inline-ad-$index") { InlineBanner() }
+              if (showAds && selected.isEmpty() && LibraryActions.adAfter(index + 1, firstAd)) item(key = "inline-ad-$index") { InlineBanner() }
             }
+          }
         }
     }
     editing?.let { doc ->

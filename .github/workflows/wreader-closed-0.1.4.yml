@@ -1,7 +1,7 @@
-name: W Reader 0.1.25 - PDF preview and worksheet selection (unsigned)
+name: W Reader 0.1.26 - Device exports and PDF search (unsigned)
 on:
   push:
-    branches: [release/wreader-0.1.25-closed, release/wreader-closed-0.1.4, fix/wreader-0113-viber-billing-zoom-excel]
+    branches: [release/wreader-0.1.26-closed, release/wreader-closed-0.1.4, fix/wreader-0113-viber-billing-zoom-excel]
   workflow_dispatch:
 concurrency:
   group: wreader-closed-${{ github.ref }}
@@ -35,6 +35,7 @@ jobs:
           "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0'
       - name: Package pinned offline readers, PDF engine and licensed fonts
         run: |
+          git grep -nE 'Save PDF|Save locally|Saved locally|Save to Library|adAfter|CreateDocument|Save signed copy|Save stamped' -- app/src/androidTest app/src/test | cut -c1-170 || true
           bash scripts/prepare-office-assets.sh
           node --check app/src/main/assets/office/reader.js
           node --check app/src/main/assets/pdf/export.js
@@ -79,6 +80,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Prepare actual release-AAB APK for black-box verification
         run: |
+          unzip -Z1 app/build/outputs/bundle/release/app-release.aab | grep -E 'debugsymbols|\.so$' || true
           mkdir -p verification
           if ! command -v tesseract >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y tesseract-ocr; fi
           keytool -genkeypair -keystore verification/release-smoke.keystore -alias androiddebugkey -storepass android -keypass android -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 30
@@ -99,7 +101,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: WReader-0.1.25-test-evidence
+          name: WReader-0.1.26-test-evidence
           path: |
             app/build/reports/androidTests
             app/build/reports/tests/testDebugUnitTest
@@ -119,7 +121,7 @@ jobs:
           sha256sum app/build/outputs/bundle/release/app-release.aab
       - uses: actions/upload-artifact@v4
         with:
-          name: WReader-0.1.25-closed-test-UNSIGNED-aab
+          name: WReader-0.1.26-closed-test-UNSIGNED-aab
           path: app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 30

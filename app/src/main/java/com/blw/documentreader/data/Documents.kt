@@ -23,9 +23,10 @@ data class DocumentEntry(
     val addedAt: Long = 0L,
     val sourceUris: List<String> = emptyList(),
     val inLibrary: Boolean = false,
-    val temporaryCopy: Boolean = false
+    val temporaryCopy: Boolean = false,
+    val savedOnDevice: Boolean = false
 ) {
-    val isSaved get() = inLibrary || savedLocally || favorite || addedAt > 0L
+    val isSaved get() = inLibrary || savedOnDevice || savedLocally || favorite || addedAt > 0L
     fun isRecent(now: Long = System.currentTimeMillis(), days: Int = DEFAULT_RECENT_DAYS) =
         openedAt > 0L && openedAt >= now - java.util.concurrent.TimeUnit.DAYS.toMillis(days.toLong())
 
@@ -65,7 +66,7 @@ class DocumentStore(private val context: Context) {
                 item.optBoolean("favorite", false), item.optInt("lastPage", 0), item.optLong("openedAt", 0),
                 item.optString("category", "Uncategorized"), item.optString("tags", ""), item.optBoolean("savedLocally", false),
                 item.optLong("addedAt", if (item.optBoolean("savedLocally", false)) item.optLong("openedAt", 0) else 0),
-                item.optJSONArray("sourceUris")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(), item.optBoolean("inLibrary", true), item.optBoolean("temporaryCopy", false))
+                item.optJSONArray("sourceUris")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(), item.optBoolean("inLibrary", true), item.optBoolean("temporaryCopy", false), item.optBoolean("savedOnDevice", false))
         }
     } catch (_: Exception) { emptyList() }
     fun save(items: List<DocumentEntry>, keepUntilRefresh: Boolean = false) {
@@ -79,7 +80,7 @@ class DocumentStore(private val context: Context) {
             out.put(JSONObject().put("uri", item.uri).put("name", item.name).put("type", item.type)
                 .put("favorite", item.favorite).put("lastPage", item.lastPage).put("openedAt", item.openedAt)
                 .put("category", item.category).put("tags", item.tags).put("savedLocally", item.savedLocally).put("addedAt", item.addedAt)
-                .put("sourceUris", JSONArray(item.sourceUris)).put("inLibrary", item.inLibrary).put("temporaryCopy", item.temporaryCopy))
+                .put("sourceUris", JSONArray(item.sourceUris)).put("inLibrary", item.inLibrary).put("temporaryCopy", item.temporaryCopy).put("savedOnDevice", item.savedOnDevice))
         }
         prefs.edit().putString("recent", out.toString()).apply()
     }

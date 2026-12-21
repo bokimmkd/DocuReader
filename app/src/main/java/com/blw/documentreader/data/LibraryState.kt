@@ -19,5 +19,7 @@ object LibraryActions {
         if (it.uri !in uris) it else it.copy(category = category?.trim()?.take(45)?.ifBlank { "Uncategorized" } ?: it.category,
             tags = tags?.let { incoming -> LibraryActions.tags(it.tags, incoming, removeTags) } ?: it.tags)
     }
-    fun adAfter(documentCount: Int) = documentCount >= 5 && (documentCount - 5) % 10 == 0
+    // Leave room for the inline banner, its separators and the start of the following row.
+    fun firstAd(heightDp: Float) = if (heightDp >= 4 * 47 + 215 + 24) 4 else 3
+    fun adAfter(documentCount: Int, first: Int = 5) = documentCount >= first && (documentCount - first) % 10 == 0
 }
