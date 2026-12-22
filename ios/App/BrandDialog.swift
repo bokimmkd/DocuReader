@@ -94,6 +94,7 @@ struct PDFSavedDialog: View {
     let entry: Entry
     let cabinet: Cabinet
     let done: () -> Void
+    @State private var deviceFiles: [Entry] = []
     @State private var open = false
     @State private var sharing = false
     @State private var shareURL: URL?
@@ -101,6 +102,7 @@ struct PDFSavedDialog: View {
     var body: some View {
         BrandDialog(title:"PDF saved",cancel:done) {
             Text(entry.name).font(.subheadline.bold())
+            Button("Save to device", systemImage: "square.and.arrow.down") { deviceFiles = [entry] }
             HStack {
                 Button("Open",systemImage:"arrow.up.right.square"){open=true}
                 Button("Share",systemImage:"square.and.arrow.up"){
@@ -115,6 +117,7 @@ struct PDFSavedDialog: View {
             }.font(.subheadline)
             HStack {Spacer();Button("Done",action:done)}
         }
+        .modifier(DeviceExport(entries: $deviceFiles, cabinet: cabinet))
         .fullScreenCover(isPresented:$open){Reader(entry:entry)}
         .sheet(isPresented:$sharing,onDismiss:{
             if let shareURL {try? FileManager.default.removeItem(at:shareURL.deletingLastPathComponent())}

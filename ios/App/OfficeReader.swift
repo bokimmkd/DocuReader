@@ -1,5 +1,19 @@
 import SwiftUI
 import WebKit
+import PDFKit
+
+private enum ExportPaper: String, CaseIterable {
+    case a4 = "A4", a5 = "A5", letter = "Letter", legal = "Legal"
+
+    var size: CGSize {
+        switch self {
+        case .a4: CGSize(width: 595, height: 842)
+        case .a5: CGSize(width: 420, height: 595)
+        case .letter: CGSize(width: 612, height: 792)
+        case .legal: CGSize(width: 612, height: 1008)
+        }
+    }
+}
 
 struct OfficeReader: View {
     @EnvironmentObject var cabinet: Cabinet
@@ -8,6 +22,10 @@ struct OfficeReader: View {
     @State private var output: PDFOutput?
     @State private var exportName=""
     @State private var landscape=false
+    @State private var paper = ExportPaper.a4
+    @State private var margin: CGFloat = 24
+    @State private var preview = false
+    @State private var rendering = false
     @State private var exported: Entry?
     var autoConvert=false
     @State private var autoHandled=false
@@ -70,21 +88,45 @@ struct OfficeReader: View {
                 BrandDialog(title:"Convert to PDF",cancel:{exportOptions=false}) {
                 OutlinedDocumentField(title:"File name",symbol:"doc"){TextField("File name",text:$exportName)}
                 Picker("Orientation",selection:$landscape){ Text("Portrait").tag(false);Text("Landscape").tag(true) }
-                HStack { Spacer();Button("Cancel"){exportOptions=false};Button("Save PDF") {
+                Picker("Paper", selection: $paper) {
+                    ForEach(ExportPaper.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+                Picker("Margins", selection: $margin) {
+                    Text("Narrow").tag(CGFloat(12))
+                    Text("Normal").tag(CGFloat(24))
+                    Text("Wide").tag(CGFloat(48))
+                }.pickerStyle(.segmented)
+                HStack { Spacer();Button("Cancel"){exportOptions=false};Button("Preview PDF") {
+                    rendering = true
                     Task { @MainActor in
                         do {
+                            defer { rendering = false }
                             guard let web else {throw CocoaError(.fileReadUnknown)}
                             let issue=try await web.evaluateJavaScript(office ? "prepareOfficePrint(" + (landscape ? "true" : "false") + ")" : "document.querySelector('#loading') ? 'Document is not ready.' : null")
                             if let message=issue as? String { problem=message; exportOptions=false; return }
-                            let bytes=try PaperRenderer(landscape:landscape).render(web.viewPrintFormatter())
-                            output=PDFOutput(bytes); exportOptions=false
+                            let bytes=try PaperRenderer(landscape: landscape, size: paper.size, margin: margin).render(web.viewPrintFormatter())
+                            guard exportOptions else { return }
+                            output = PDFOutput(bytes)
+                            preview = true
                         } catch { problem=error.localizedDescription; exportOptions=false }
                     }
-                }.disabled(exportName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                }.disabled(rendering || !validPDFName(exportName))
                 }
                 }
             }
-        }.onChange(of:exportOptions){ showing in if !showing && output != nil { destination=true } }
+        }.sheet(isPresented: $preview, onDismiss: {
+            if exportOptions { output = nil } else if output != nil { destination = true }
+        }) {
+            VStack {
+                HStack {
+                    Button("Back to options") { preview = false }
+                    Spacer()
+                    Button("Save PDF") { exportOptions = false; preview = false }
+                        .buttonStyle(.borderedProminent)
+                }.padding()
+                if let output { ExportPreview(data: output.bytes) }
+            }
+        }
         .fileExporter(isPresented:$destination,document:output,contentType:.pdf,defaultFilename:exportName){ result in
             defer { output=nil }
             switch result {
@@ -146,3 +188,14 @@ struct OfficeSurface: UIViewRepresentable {
     func updateUIView(_ uiView:WKWebView,context:Context) {}
 }
 
+
+private struct ExportPreview: UIViewRepresentable {
+    let data: Data
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.document = PDFDocument(data: data)
+        view.autoScales = true
+        return view
+    }
+    func updateUIView(_ view: PDFView, context: Context) {}
+}

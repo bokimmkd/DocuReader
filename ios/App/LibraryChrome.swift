@@ -11,7 +11,8 @@ struct DocumentMenuAnchor: PreferenceKey {
 enum DocumentAction: String, Identifiable {
     case select = "Select", share = "Share file", sign = "Sign PDF", tools = "PDF tools"
     case book = "Book mode", rename = "Rename", tags = "Category & tags", locate = "Locate file"
-    case save = "Save locally", remove = "Remove from Library"
+    case device = "Save to device", convert = "Convert to PDF"
+    case save = "Save to Library", remove = "Remove from Library"
     case protect = "Share with password", add = "Add pages", delete = "Delete pages"
     case extract = "Extract pages", organize = "Organize pages", stamp = "Stamp PDF"
     var id: Self { self }
@@ -25,6 +26,8 @@ enum DocumentAction: String, Identifiable {
         case .rename: "pencil.line"
         case .tags: "tag.fill"
         case .locate: "folder"
+        case .device: "square.and.arrow.down"
+        case .convert: "doc.badge.arrow.up"
         case .save: "arrow.down.to.line"
         case .remove, .delete: "trash"
         case .protect: "lock.fill"
@@ -41,6 +44,8 @@ enum DocumentAction: String, Identifiable {
         if ["pdf","epub","txt"].contains(entry.ext) { result.append(.book) }
         result += [.rename, .tags]
         if !entry.saved { result.append(.save) }
+        result.append(.device)
+        if entry.ext != "pdf" { result.append(.convert) }
         result.append(.locate)
         if entry.saved { result.append(.remove) }
         return result

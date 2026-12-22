@@ -44,6 +44,7 @@ struct Dashboard: View {
     @State private var daysText = ""
     @State private var categoryName = ""
     @AppStorage("wreader.categories") private var customCategories = "Work\nPersonal\nFinance"
+    @State private var deviceFiles: [Entry] = []
     @State private var selection = Set<UUID>()
     @State private var selecting = false
     @State private var menuDocument: Entry?
@@ -169,6 +170,7 @@ struct Dashboard: View {
                 }
             }
         }
+        .modifier(DeviceExport(entries: $deviceFiles, cabinet: cabinet))
         .sheet(isPresented:Binding(get:{ shareURL != nil },set:{ if !$0 { shareURL=nil } })) { if let shareURL { ShareFile(url:shareURL) } }
         .fullScreenCover(item:$pdfTask) { task in
             PageOrganizer(request:task, chooseTab:{ next in tab=next; pdfTask=nil })
@@ -251,6 +253,11 @@ struct Dashboard: View {
                 Button {selection=[];selecting=false} label:{Image(systemName:"xmark").frame(width:34,height:36)}.accessibilityLabel("Cancel selection")
             }.font(.footnote)
             HStack {
+                Button {
+                    deviceFiles = cabinet.entries.filter { selection.contains($0.id) }
+                } label: {
+                    Image(systemName: "square.and.arrow.down").frame(maxWidth: .infinity, minHeight: 36)
+                }.accessibilityLabel("Save to device")
                 ForEach(["Category","Add tags","Remove tags","Remove from Library"],id:\.self) { title in
                     Button { bulkValue=""; editing=nil; panel=title } label:{
                         Image(systemName:["Category":"folder","Add tags":"tag","Remove tags":"tag.slash"][title] ?? "trash")
@@ -331,6 +338,8 @@ struct Dashboard: View {
             if e.ext=="pdf" { pdfBookID=e.id; opened=e } else { readingBook=e }
         case .rename,.tags: edit(e)
         case .locate: locating=e; picking=true
+        case .device: deviceFiles = [e]
+        case .convert: convertID = e.id; opened = e
         case .save: cabinet.edit(e.id){$0.saved=true}
         case .remove: editing=e; selection=[]; panel=action.rawValue
         case .tools: break
@@ -467,6 +476,7 @@ struct Dashboard: View {
                         info("Read and find text", "In a PDF, tap Pages for thumbnails, Go to for a page number, or Find to search selectable text. Pinch to zoom and drag to move around the page.")
                         info("Print and convert to PDF", "Use the printer icon in a PDF or an Office document. In Tools, Convert to PDF opens a document, book or image for export. On iPhone, Files and the print sheet handle the destination.")
                         info("PDF tools", "Open Tools to sign, add, extract, reorder, rotate or delete pages. Save the result as a new PDF.")
+                        info("Save to device", "In Recent or Saved, choose Save to device or select multiple documents and tap the download arrow. Choose a folder in Files, such as Downloads. Keep both adds a number to duplicate names. Save to Library keeps a private copy inside W Reader.")
                         info("Library selection", "Choose Select in a document menu. All shown selects the filtered list. The selection toolbar lets you assign a category, add or remove tags, and remove entries from Library.")
                         info("Book mode", "Use Book mode for PDF, EPUB and TXT. Tap the bookmark to save your place. In a text book, Aa changes size, margins, theme and line spacing.")
                         info("Sign PDFs", "Draw or import a signature, place it on the page, then save a named copy. Save for reuse keeps a signature on this device.")

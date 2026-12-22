@@ -45,7 +45,7 @@ struct Reader: View {
     @State private var pdfMarks: [Int] = []
     @State private var markRequest: MarkRequest?
     @State private var query = ""
-    @State private var finding = false
+    @State private var deviceFiles: [Entry] = []
     @State private var share: URL?
     @AppStorage("rememberPage") private var remember = true
 
@@ -102,7 +102,12 @@ struct Reader: View {
             }
         }
         .overlay { readerDialog }
-        .fullScreenCover(item:$converted){ Reader(entry:$0) }
+        .modifier(DeviceExport(entries: $deviceFiles, cabinet: library))
+        .overlay {
+            if let converted {
+                PDFSavedDialog(entry: converted, cabinet: library) { self.converted = nil }
+            }
+        }
         .fullScreenCover(item:$editor) { PageOrganizer(request:$0) }
         .safeAreaInset(edge:.bottom,spacing:0) { if !store.active { ReaderAdSlot() } }
         .fullScreenCover(isPresented:$book) { BookReader(entry:entry,url:library.url(entry)) }
@@ -139,6 +144,7 @@ struct Reader: View {
                 }
                 if ["txt","epub"].contains(entry.ext) { Button("Book mode") { book=true } }
                 if simpleFormat { Button("Convert to PDF",systemImage:"doc.badge.arrow.up"){openConversion()} }
+                Button("Save to device", systemImage: "square.and.arrow.down") { deviceFiles = [currentEntry] }
                 if !currentEntry.saved { Button("Save to Library",systemImage:"arrow.down.to.line") { library.edit(entry.id){ $0.saved=true } } }
                 Button("Share file",systemImage:"square.and.arrow.up") { shareFile() }
                 if isPDF && !locked {
@@ -241,9 +247,11 @@ struct Reader: View {
         guard !query.isEmpty, let doc = pdf.document else { return }
         if let result = doc.findString(query, fromSelection: pdf.currentSelection, withOptions: .caseInsensitive)
             ?? doc.findString(query, fromSelection: nil, withOptions: .caseInsensitive) {
+            result.color = UIColor.systemYellow.withAlphaComponent(0.5)
+            pdf.highlightedSelections = [result]
             pdf.setCurrentSelection(result, animate: true)
             pdf.go(to: result)
-        } else { problem = "No matches found." }
+        } else { pdf.highlightedSelections = []; pdf.clearSelection(); problem = "No matches found." }
     }
 }
 

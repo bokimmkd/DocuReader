@@ -15,12 +15,14 @@ struct PDFOutput: FileDocument {
 
 final class PaperRenderer: UIPrintPageRenderer {
     let paper: CGRect
-    init(landscape:Bool){
-        paper=CGRect(origin:.zero,size:landscape ? CGSize(width:842,height:595) : CGSize(width:595,height:842))
+    let margin: CGFloat
+    init(landscape: Bool, size: CGSize = CGSize(width: 595, height: 842), margin: CGFloat = 24) {
+        self.margin = margin
+        paper = CGRect(origin: .zero, size: landscape ? CGSize(width: size.height, height: size.width) : size)
         super.init()
     }
     override var paperRect: CGRect { paper }
-    override var printableRect: CGRect { paper.insetBy(dx:24,dy:24) }
+    override var printableRect: CGRect { paper.insetBy(dx:margin,dy:margin) }
     func render(_ formatter:UIPrintFormatter) throws -> Data {
         addPrintFormatter(formatter,startingAtPageAt:0)
         let count=numberOfPages
