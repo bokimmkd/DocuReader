@@ -45,6 +45,7 @@ struct Reader: View {
     @State private var pdfMarks: [Int] = []
     @State private var markRequest: MarkRequest?
     @State private var query = ""
+    @State private var activeQuery = ""
     @State private var deviceFiles: [Entry] = []
     @State private var share: URL?
     @AppStorage("rememberPage") private var remember = true
@@ -68,7 +69,25 @@ struct Reader: View {
                                 else { problem = "Incorrect password." }
                                 password = ""
                             }
-                        } else if !pdfBook { toolRow }
+                        } else if !pdfBook {
+                            toolRow
+                            if !activeQuery.isEmpty {
+                                HStack(spacing: 16) {
+                                    Text(activeQuery).lineLimit(1)
+                                    Spacer()
+                                    Button { find(backwards: true) } label: { Image(systemName: "chevron.up") }
+                                        .accessibilityLabel("Previous match")
+                                    Button { find() } label: { Image(systemName: "chevron.down") }
+                                        .accessibilityLabel("Next match")
+                                    Button {
+                                        pdf.highlightedSelections = []
+                                        pdf.clearSelection()
+                                        activeQuery = ""
+                                    } label: { Image(systemName: "xmark") }
+                                        .accessibilityLabel("Clear search")
+                                }.padding(.horizontal).frame(minHeight: 36)
+                            }
+                        }
                         Divider()
                         PDFSurface(view:pdf).overlay(alignment:.bottom) {
                             if !locked && total > 0 {
@@ -208,13 +227,13 @@ struct Reader: View {
                     case "Go to page":
                         OutlinedDocumentField(title:"Page (1–\(total))",symbol:"doc") { TextField("Page number",text:$pageNumber).keyboardType(.numberPad) }
                     default:
-                        TextField("Search text",text:$query).textFieldStyle(.roundedBorder).onSubmit { self.panel=nil; find() }
+                        TextField("Search text",text:$query).textFieldStyle(.roundedBorder).onSubmit { self.panel=nil; startSearch() }
                     }
                     HStack {
                         Spacer();Button("Close"){self.panel=nil}
                         if panel=="Convert to PDF" { Button("Save PDF") { convertSimple() }.buttonStyle(.borderedProminent).disabled(!validPDFName(namedCopy)) }
                         if panel=="Go to page" { Button("Go") { if let n=Int(pageNumber) { go(n-1) } }.disabled((Int(pageNumber) ?? 0)<1 || (Int(pageNumber) ?? 0)>total) }
-                        if panel=="Find in document" { Button("Find") { self.panel=nil; find() }.disabled(query.isEmpty) }
+                        if panel=="Find in document" { Button("Find") { self.panel=nil; startSearch() }.disabled(query.isEmpty) }
                     }
                 }
             }
@@ -243,15 +262,23 @@ struct Reader: View {
         total = pdf.document?.pageCount ?? 0
         if remember, let target = pdf.document?.page(at: min(entry.page, max(0, total - 1))) { pdf.go(to: target) }
     }
-    func find() {
-        guard !query.isEmpty, let doc = pdf.document else { return }
-        if let result = doc.findString(query, fromSelection: pdf.currentSelection, withOptions: .caseInsensitive)
-            ?? doc.findString(query, fromSelection: nil, withOptions: .caseInsensitive) {
+    private func startSearch() {
+        activeQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        pdf.clearSelection()
+        pdf.highlightedSelections = []
+        find()
+    }
+
+    private func find(backwards: Bool = false) {
+        let options: NSString.CompareOptions = backwards ? [.caseInsensitive, .backwards] : [.caseInsensitive]
+        guard !activeQuery.isEmpty, let doc = pdf.document else { return }
+        if let result = doc.findString(activeQuery, fromSelection: pdf.currentSelection, withOptions: options)
+            ?? doc.findString(activeQuery, fromSelection: nil, withOptions: options) {
             result.color = UIColor.systemYellow.withAlphaComponent(0.5)
             pdf.highlightedSelections = [result]
             pdf.setCurrentSelection(result, animate: true)
             pdf.go(to: result)
-        } else { pdf.highlightedSelections = []; pdf.clearSelection(); problem = "No matches found." }
+        } else { activeQuery = ""; problem = "No matches found." }
     }
 }
 

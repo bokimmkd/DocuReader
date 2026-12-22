@@ -67,6 +67,10 @@ struct ReaderAdSlot:View {
                         .frame(maxWidth:.infinity).id(width)
                 }
             }.frame(height:height).clipped().accessibilityHidden(height == 0)
+                .padding(.top, height > 0 ? 16 : 0)
+                .overlay(alignment: .top) {
+                    if height > 0 { Divider().allowsHitTesting(false) }
+                }
         }
     }
 }
