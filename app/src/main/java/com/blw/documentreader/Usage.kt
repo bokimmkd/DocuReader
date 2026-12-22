@@ -2,6 +2,7 @@ package com.blw.documentreader
 
 import android.content.Context
 import android.os.Bundle
+import com.blw.documentreader.monetization.BannerEvent
 import com.blw.documentreader.data.DocumentFormats
 import com.google.firebase.analytics.FirebaseAnalytics
 import com.google.firebase.analytics.FirebaseAnalytics.ConsentStatus
@@ -33,6 +34,15 @@ object Usage {
     fun opened(c: Context, type: String) {
         if (type in DocumentFormats.byExtension.values)
             log(c, "document_open", Bundle().apply { putString("document_type", type) })
+    }
+    internal fun banner(c: Context, inline: Boolean, event: BannerEvent, code: Int?) {
+        val placement = if (inline) "library" else "bottom"
+        if (BuildConfig.DEBUG) android.util.Log.d("WReaderAds", "$placement ${event.name} ${code ?: ""}")
+        log(c, "reader_banner", Bundle().apply {
+            putString("placement", placement)
+            putString("stage", event.name)
+            if (code != null) putLong("error_code", code.toLong())
+        })
     }
     fun exported(c: Context) = log(c, "pdf_export")
     fun signed(c: Context) = log(c, "pdf_signed")

@@ -59,11 +59,13 @@ class DeviceFilesTest {
             val name = "QA-" + System.nanoTime() + ".txt"
             val saved = mutableListOf<Uri>()
             try {
+                assertEquals(DeviceFiles.Conflict.CLEAR, DeviceFiles.conflict(context,name,"TXT"))
                 repeat(3) { i ->
                     val uri = DeviceFiles.create(context, name, "TXT") {
                         requireNotNull(resolver.openOutputStream(it)).use { out -> out.write(65 + i) }
                     }
                     saved.add(uri)
+                    assertEquals(DeviceFiles.Conflict.EXISTS, DeviceFiles.conflict(context,name,"TXT"))
                     assertEquals(DeviceFiles.nextName(name, i), DocumentTypes.displayName(context, uri))
                     requireNotNull(resolver.query(uri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.IS_PENDING),null,null,null)).use {
                         assertTrue(it.moveToFirst())

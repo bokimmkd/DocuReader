@@ -39,6 +39,7 @@ import com.blw.documentreader.data.DocumentEntry
 import com.blw.documentreader.data.DocumentNames
 import com.blw.documentreader.data.LibraryActions
 import com.blw.documentreader.monetization.InlineBanner
+import com.blw.documentreader.monetization.BannerVisibility
 
 private val LibraryBlue = Color(0xFF0869E8)
 
@@ -142,7 +143,10 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
             catch (_: android.content.ActivityNotFoundException) { vm.exportSummary = "No folder picker available." }
         }
     }
-    vm.deviceProgress?.let { status ->
+    val prompt = vm.copyPrompt
+    if (prompt != null) {
+        CopyConflictDialog(prompt.name, prompt.uncertain, prompt.bulk, vm::answerCopy)
+    } else vm.deviceProgress?.let { status ->
         AlertDialog(onDismissRequest = {}, confirmButton = {}, title = { Text(status) },
             text = { LinearProgressIndicator(Modifier.fillMaxWidth()) })
     }
@@ -399,7 +403,17 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
               }
-              if (showAds && selected.isEmpty() && LibraryActions.adAfter(index + 1, firstAd)) item(key = "inline-ad-$index") { InlineBanner() }
+              if (showAds && selected.isEmpty() && LibraryActions.adAfter(index + 1, firstAd)) item(key = "inline-ad-$index") {
+                  val visible by remember(listState, index) {
+                      derivedStateOf {
+                          val layout = listState.layoutInfo
+                          val row = layout.visibleItemsInfo.firstOrNull { it.key == "inline-ad-$index" }
+                          row != null && BannerVisibility.enough(row.offset, row.size,
+                              layout.viewportStartOffset, layout.viewportEndOffset)
+                      }
+                  }
+                  InlineBanner(active = visible)
+              }
             }
           }
         }

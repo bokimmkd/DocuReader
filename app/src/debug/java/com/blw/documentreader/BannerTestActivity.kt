@@ -21,6 +21,7 @@ class BannerTestActivity : ComponentActivity() {
     var mode by mutableStateOf("PDF")
     var filled by mutableStateOf(false)
     var sample by mutableStateOf(false)
+    var active by mutableStateOf(true)
     var top = 0f
     var bottom = 0f
     var prev = 0f
@@ -47,7 +48,7 @@ class BannerTestActivity : ComponentActivity() {
                                 }
                             }
                             if (sample) {
-                                if (inline) InlineBanner() else BottomBanner(nav)
+                                if (inline) InlineBanner(active) else BottomBanner(nav, active)
                             } else if (mode != "Ad-Free") {
                                 BannerFrame(inline, nav, filled, false, if (inline) 160.dp else height) {
                                     Box(Modifier.fillMaxSize().onGloballyPositioned {

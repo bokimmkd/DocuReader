@@ -407,7 +407,9 @@ class MainActivity : ComponentActivity() {
                                 onUpdate = updates::download, onLater = updates::later,
                                 onRestart = updates::restart)
                         }
-                        if (BuildConfig.MONETIZATION_ENABLED && !billing.adFree && permittedAds && !(vm.current == null && tab == 1)) BottomBanner(hasNavigation = vm.current == null)
+                        if (BuildConfig.MONETIZATION_ENABLED && !billing.adFree && permittedAds) {
+                            BottomBanner(hasNavigation = vm.current == null, active = vm.current != null || tab != 1)
+                        }
                         if (vm.current == null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth()

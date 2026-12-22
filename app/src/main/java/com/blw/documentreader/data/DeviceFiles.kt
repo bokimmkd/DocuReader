@@ -31,6 +31,36 @@ object DeviceFiles {
     fun nextName(name: String, index: Int): String =
         if (index == 0) name else name.substringBeforeLast('.') + " (" + index + ")." + name.substringAfterLast('.')
 
+    enum class Conflict { CLEAR, EXISTS, UNKNOWN }
+
+    // Inspect only the target directory. Android may hide downloads created by other apps.
+    // Still use insert (never truncate), including for concurrent saves after this check.
+    suspend fun conflict(context: Context, name: String, type: String,
+                         legacy: DocumentFile? = null): Conflict = withContext(Dispatchers.IO) {
+        val wanted = safeName(name, type)
+        try {
+            val found = if (Build.VERSION.SDK_INT < 29) {
+                requireNotNull(legacy).listFiles().any { wanted.equals(it.name, true) }
+            } else {
+                val display = MediaStore.MediaColumns.DISPLAY_NAME
+                val path = MediaStore.MediaColumns.RELATIVE_PATH
+                requireNotNull(context.contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    arrayOf(display), "$path = ?", arrayOf(relativePath), null)).use { cursor ->
+                    var match = false
+                    while (cursor.moveToNext()) {
+                        if (wanted.equals(cursor.getString(0), true)) {
+                            match = true
+                            break
+                        }
+                    }
+                    match
+                }
+            }
+            if (found) Conflict.EXISTS else Conflict.CLEAR
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { Conflict.UNKNOWN }
+    }
+
     // Android 8/9: grant access to one folder via the system picker, never the entire device.
     fun legacyFolder(context: Context, tree: Uri): DocumentFile {
         val parent = requireNotNull(DocumentFile.fromTreeUri(context, tree))

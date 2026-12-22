@@ -97,7 +97,14 @@ def open_file(name,control='Open document'):
  raise AssertionError('Test fixture missing in system picker search: '+name)
 
 def main():
- # The APK uses the production R8 graph and live configuration. Never click an ad.
+ # QA is the only networked test and uses Google demo ad IDs. Isolate the release APK.
+ assert adb('shell','getprop','ro.kernel.qemu').strip()==b'1'
+ adb('shell','cmd','connectivity','airplane-mode','enable')
+ adb('shell','svc','wifi','disable')
+ adb('shell','svc','data','disable')
+ time.sleep(3)
+ assert adb('shell','settings','get','global','airplane_mode_on').strip()==b'1'
+ assert b'default via' not in adb('shell','ip','route','show','table','all')
  if b'package:com.blw.wreader' in adb('shell','pm','list','packages','com.blw.wreader'):adb('uninstall','com.blw.wreader')
  adb('install','-r','verification/release-universal.apk')
  component='com.blw.wreader/com.blw.documentreader.MainActivity'
@@ -153,6 +160,10 @@ def main():
  tap('Library');tap('Recent');await_node('release-image.png');tap('Document actions');tap('Save to Library');await_text('Saved privately');capture('saved-library')
  tap('Document actions');tap('Save to device');await_text('Saved 1 of 1 to Downloads/WReader');capture('device-save');tap('Done')
  assert adb('exec-out','cat','/sdcard/Download/WReader/release-image.png')==(assets/'picture.png').read_bytes()
+ tap('Document actions');tap('Save to device');await_node('File already exists');capture('duplicate-cancel');tap('Cancel')
+ await_node('Document actions')
+ assert adb('exec-out','cat','/sdcard/Download/WReader/release-image.png')==(assets/'picture.png').read_bytes()
+ assert b'release-image (1).png' not in adb('shell','ls','/sdcard/Download/WReader')
  tap('Document actions');tap('Rename');tap('Uncategorized');menu_item('New category');capture('category-menu');adb('shell','input','keyevent','KEYCODE_BACK');tap('Cancel')
  tap('Document actions');tap('Remove from Library');tap('Remove');tap('Undo');await_node('release-image.png');capture('library-removal-undo')
  # Match the reported phone's full logical viewport. The app manages the

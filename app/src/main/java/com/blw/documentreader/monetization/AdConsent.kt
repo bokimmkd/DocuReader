@@ -1,6 +1,12 @@
 package com.blw.documentreader.monetization
 
-import android.app.Activity
+import androidx.lifecycle.compose.currentStateAsState
+import com.blw.documentreader.Usage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
+import androidx.activity.ComponentActivity
 import com.blw.documentreader.BuildConfig
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.HorizontalDivider
@@ -18,7 +24,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
@@ -29,7 +34,7 @@ import com.google.android.ump.ConsentRequestParameters
 import com.google.android.ump.UserMessagingPlatform
 
 /** Ads aren't initialized or requested before UMP confirms they may be requested. */
-class AdConsent(private val activity: Activity, private val onAllowed: () -> Unit) {
+class AdConsent(private val activity: ComponentActivity, private val onAllowed: () -> Unit) {
     private val info = UserMessagingPlatform.getConsentInformation(activity)
     var settled by mutableStateOf(false); private set
     var privacyOpen by mutableStateOf(false); private set
@@ -46,8 +51,17 @@ class AdConsent(private val activity: Activity, private val onAllowed: () -> Uni
     private fun maybeEnable() {
         if (info.canRequestAds() && !adsRequested) {
             adsRequested = true
-            MobileAds.initialize(activity) {
-                activity.runOnUiThread { if (!activity.isFinishing && !activity.isDestroyed) onAllowed() }
+            val app = activity.applicationContext
+            activity.lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    MobileAds.initialize(app) {
+                        activity.runOnUiThread {
+                            if (!activity.isFinishing && !activity.isDestroyed && info.canRequestAds()) onAllowed()
+                        }
+                    }
+                } catch (_: RuntimeException) {
+                    android.util.Log.w("WReaderAds", "SDK initialization unavailable")
+                }
             }
         }
     }
@@ -58,10 +72,10 @@ class AdConsent(private val activity: Activity, private val onAllowed: () -> Uni
 }
 
 @Composable
-fun BottomBanner(hasNavigation: Boolean) = ReaderBanner(false, hasNavigation)
+fun BottomBanner(hasNavigation: Boolean, active: Boolean = true) = ReaderBanner(false, hasNavigation, active)
 
 @Composable
-fun InlineBanner() = ReaderBanner(true, false)
+fun InlineBanner(active: Boolean = true) = ReaderBanner(true, false, active)
 
 @Composable
 private fun AdDivider(height: androidx.compose.ui.unit.Dp) {
@@ -72,7 +86,7 @@ private fun AdDivider(height: androidx.compose.ui.unit.Dp) {
 }
 
 @Composable
-private fun ReaderBanner(inline: Boolean, hasNavigation: Boolean) {
+private fun ReaderBanner(inline: Boolean, hasNavigation: Boolean, active: Boolean) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val orientation = LocalConfiguration.current.orientation
@@ -87,34 +101,54 @@ private fun ReaderBanner(inline: Boolean, hasNavigation: Boolean) {
             // Inline creative height is variable. Reserve the requested cap plus the label.
             val slotHeight = if (inline) 160.dp else with(density) { size.getHeightInPixels(context).toDp() }
             if (slotHeight > 0.dp) {
+                // Keep the anchored view through tab changes, but don't allocate one on a
+                // cold Library launch. A prefetched LazyColumn item is not yet visible.
+                val resumed by lifecycle.currentStateAsState()
+                val visible = active && resumed == Lifecycle.State.RESUMED
+                var started by remember { mutableStateOf(false) }
+                LaunchedEffect(visible) {
+                    if (visible && !started) {
+                        delay(if (inline) 350L else 250L)
+                        started = true
+                    }
+                }
                 var loaded by remember { mutableStateOf(false) }
-                var failed by remember { mutableStateOf(false) }
-                val view = remember {
+                val view = if (started) remember {
                     AdView(context).apply {
                         adUnitId = if (inline) BuildConfig.ADMOB_INLINE_ID else BuildConfig.ADMOB_BANNER_ID
                         setAdSize(size)
-                        adListener = object : AdListener() {
-                            override fun onAdLoaded() { loaded = true; failed = false }
-                            override fun onAdFailedToLoad(error: LoadAdError) { if (!loaded) failed = true }
+                    }
+                } else null
+                if (view != null) {
+                    DisposableEffect(view) {
+                        val trace = BannerTrace { event, code -> Usage.banner(context, inline, event, code) }
+                        view.adListener = object : AdListener() {
+                            override fun onAdLoaded() {
+                                if (trace.loaded()) loaded = true
+                            }
+                            override fun onAdImpression() { trace.impression() }
+                            override fun onAdFailedToLoad(error: LoadAdError) {
+                                // Both units use Google optimized automatic refresh. Keeping
+                                // the view measurable allows the SDK to retry when visible.
+                                trace.failed(error.code)
+                            }
+                        }
+                        trace.request()
+                        view.loadAd(AdRequest.Builder().build())
+                        onDispose {
+                            trace.destroy()
+                            view.adListener = object : AdListener() {}
+                            view.destroy()
                         }
                     }
+                    DisposableEffect(view, visible) {
+                        if (visible) view.resume() else view.pause()
+                        onDispose { if (visible) view.pause() }
+                    }
                 }
-                DisposableEffect(view) {
-                    view.loadAd(AdRequest.Builder().build())
-                    onDispose { view.destroy() }
-                }
-                DisposableEffect(view, lifecycle) {
-                    val observer = LifecycleEventObserver { _, event -> when (event) {
-                        Lifecycle.Event.ON_RESUME -> view.resume()
-                        Lifecycle.Event.ON_PAUSE -> view.pause()
-                        else -> Unit
-                    } }
-                    lifecycle.addObserver(observer)
-                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) view.resume() else view.pause()
-                    onDispose { lifecycle.removeObserver(observer); view.pause() }
-                }
-                BannerFrame(inline, hasNavigation, loaded, failed, slotHeight) {
-                    AndroidView(factory = { view }, modifier = Modifier.fillMaxWidth())
+                // Only deliberately hidden placements collapse. Never collapse on no-fill.
+                BannerFrame(inline, hasNavigation, loaded, !inline && !active, slotHeight) {
+                    if (view != null) AndroidView(factory = { view }, modifier = Modifier.fillMaxWidth())
                 }
             }
         }

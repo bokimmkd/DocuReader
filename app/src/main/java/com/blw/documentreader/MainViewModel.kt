@@ -213,6 +213,15 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
     var exportSummary by mutableStateOf<String?>(null)
     var deviceProgress by mutableStateOf<String?>(null); private set
 
+    data class CopyPrompt(val name: String, val uncertain: Boolean, val bulk: Boolean)
+    var copyPrompt by mutableStateOf<CopyPrompt?>(null)
+        private set
+    private var copyAnswer: kotlinx.coroutines.CompletableDeferred<Pair<Boolean, Boolean>>? = null
+
+    fun answerCopy(save: Boolean, all: Boolean = false) {
+        copyAnswer?.complete(save to all)
+    }
+
     fun saveToDevice(uris: Set<String>, tree: Uri? = null) {
         if (busy || uris.isEmpty()) return
         busy = true
@@ -221,11 +230,31 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
         viewModelScope.launch {
             val failed = mutableListOf<String>()
             val written = mutableListOf<String>()
+            var skipped = 0
+            var allDuplicates: Boolean? = null
             try {
                 val folder = tree?.let { withContext(Dispatchers.IO) { DeviceFiles.legacyFolder(appContext, it) } }
                 for ((index, entry) in documents.withIndex()) {
                     deviceProgress = "Saving " + (index + 1) + " of " + documents.size + "…"
                     try {
+                        val conflict = DeviceFiles.conflict(appContext, entry.name, entry.type, folder)
+                        if (conflict != DeviceFiles.Conflict.CLEAR) {
+                            val uncertain = conflict == DeviceFiles.Conflict.UNKNOWN
+                            val save = allDuplicates?.takeUnless { uncertain } ?: run {
+                                val reply = kotlinx.coroutines.CompletableDeferred<Pair<Boolean, Boolean>>()
+                                copyAnswer = reply
+                                copyPrompt = CopyPrompt(entry.name, uncertain, documents.size > 1)
+                                val (proceed, all) = reply.await()
+                                copyPrompt = null
+                                copyAnswer = null
+                                if (all && !uncertain) allDuplicates = proceed
+                                proceed
+                            }
+                            if (!save) {
+                                skipped++
+                                continue
+                            }
+                        }
                         val dest = DeviceFiles.copy(appContext, entry, folder)
                         val actual = withContext(Dispatchers.IO) { DocumentTypes.displayName(appContext, dest) }
                         val keepSource = entry.isSaved
@@ -242,7 +271,9 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
                     catch (_: Exception) { failed.add(entry.name) }
                 }
                 val location = if (tree == null) DeviceFiles.label else "WReader in the selected folder"
+                if (documents.size == 1 && skipped == 1) return@launch
                 exportSummary = buildString {
+                    if (skipped > 0) append("Skipped $skipped\n")
                     append("Saved " + written.size + " of " + uris.size + " to " + location)
                     if (written.isNotEmpty()) append("\n\n" + written.joinToString("\n"))
                     if (failed.isNotEmpty()) append("\n\nCould not save\n" + failed.joinToString("\n") + "\nCheck file access and free space.")
@@ -250,7 +281,12 @@ class MainViewModel(app: Application, private val savedState: SavedStateHandle =
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { exportSummary = "Cannot access the selected folder. Choose a writable folder." }
-            finally { deviceProgress = null; busy = false }
+            finally {
+                copyAnswer = null
+                copyPrompt = null
+                deviceProgress = null
+                busy = false
+            }
         }
     }
     /** Explicit user opt-in. Keep copies in app-private storage without changing source. */
