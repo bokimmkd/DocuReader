@@ -359,7 +359,9 @@ class MainActivity : ComponentActivity() {
             Scaffold(
                 containerColor = readingColors?.background ?: MaterialTheme.colorScheme.background,
                 topBar = {
-                    if (vm.current == null && !(tab == 2 && vm.toolReady)) {
+                    if (vm.current == null && tab == 1 && compactLibraryLayout()) {
+                        Spacer(Modifier.fillMaxWidth().statusBarsPadding())
+                    } else if (vm.current == null && !(tab == 2 && vm.toolReady)) {
                         Surface(color = MaterialTheme.colorScheme.background) {
                             Row(
                                 Modifier.fillMaxWidth().statusBarsPadding()

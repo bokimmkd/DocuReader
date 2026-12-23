@@ -409,6 +409,30 @@ class DirectPdfExportTest {
         }
     }
 
+    @Test fun worksheetPreservesBothEmojiAndFinalRow() = runBlocking {
+        val rows = (1..101).joinToString("") { row ->
+            val value = if (row == 92) "🙂👍" else "Тест"
+            "<tr><td>$row</td><td>$value</td><td>END_$row</td></tr>"
+        }
+        val snapshot = PdfSnapshot.local(
+            "<style>td{font-size:10px}</style><table class='sheet' data-preserve-columns='true'>" +
+                "<colgroup><col style='width:70px'><col style='width:240px'><col style='width:240px'></colgroup>" +
+                "<tbody>$rows</tbody></table>"
+        )
+        ActivityScenario.launch(PrintTestActivity::class.java).use { scenario ->
+            lateinit var host: android.content.Context
+            scenario.onActivity { host = it }
+            val layout = com.blw.documentreader.printing.OfficeLayout(paper = "A4", scale = "Original")
+            val file = DirectPdf.create(host, snapshot, false, layout = layout)
+            try {
+                val text = info(file).second.filterNot { it.isWhitespace() }
+                assertTrue(text.contains("92🙂👍END_92"))
+                assertTrue(text.contains("101ТестEND_101"))
+                assertPrintableMargins(file)
+            } finally { file.delete() }
+        }
+    }
+
     @Test fun denseWorksheetKeepsSymbolsAndLastColumn() = runBlocking {
         val uri = fixture("dense-grid.xlsx")
         ActivityScenario.launch(PrintTestActivity::class.java).use { scenario ->

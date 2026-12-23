@@ -68,24 +68,37 @@
    }
   }
   const fonts=[['NotoSans-Regular','WReaderSans','normal'],['NotoSans-Bold','WReaderSans','bold'],['NotoSans-Italic','WReaderSans','italic'],['NotoSans-BoldItalic','WReaderSans','bolditalic'],['NotoSansMath-Regular','WReaderMath','normal'],['NotoSansSymbols-Regular','WReaderSymbols','normal'],['NotoSansSymbols2-Regular','WReaderSymbols2','normal']];
+  // Use the extra font only when needed. The PDF library takes 16-bit
+  // glyph keys, so the derived font has its own temporary private-use cmap.
+  const hasEmoji=/[\u{1F000}-\u{1FAFF}]/u.test(holder.textContent);
+  if(hasEmoji){
+   fonts.push(['WReaderEmoji-Regular','WReaderEmoji','normal']);
+   override.textContent+="@font-face{font-family:WReaderEmoji;src:url(fonts/WReaderEmoji-Regular.ttf)}";
+  }
   for(const [file,family,style]of fonts){
   const bytes=new Uint8Array(await(await fetch('fonts/'+file+'.ttf')).arrayBuffer());
    let binary='';for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode.apply(null,bytes.subarray(i,i+16384));
    doc.addFileToVFS(file+'.ttf',binary);doc.addFont(file+'.ttf',family,style);
   }
   const families=['WReaderSans','WReaderMath','WReaderSymbols','WReaderSymbols2'];
+  const emojiIndex=families.length;
+  if(hasEmoji)families.push('WReaderEmoji');
   const metadata=families.map(f=>doc.getFont(f,'normal').metadata);
   const walker=document.createTreeWalker(holder,NodeFilter.SHOW_TEXT);const nodes=[];
   while(walker.nextNode()){if(!walker.currentNode.parentElement.closest('style,script'))nodes.push(walker.currentNode);if(nodes.length>50000)throw Error('This document has too much text to export.');}
   for(const node of nodes){
    const groups=[];let family=0,run='';
    for(const ch of node.nodeValue){
-    const cp=ch.codePointAt(0);let selected=0;
+    const cp=ch.codePointAt(0);let selected=0,encoded=ch;
     if(cp>=32&&!(cp>=0x200b&&cp<=0x200f)&&!(cp>=0xfe00&&cp<=0xfe0f)){
-     selected=cp>65535?-1:metadata.findIndex(m=>m.characterToGlyph(cp)>0);
+     if(hasEmoji && cp>=0x1F000 && cp<0x1FB00){
+      const alias=cp-0x1F000+0xE000;
+      selected=metadata[emojiIndex].characterToGlyph(alias)>0?emojiIndex:-1;
+      encoded=String.fromCharCode(alias);
+     }else selected=cp>65535?-1:metadata.findIndex((m,i)=>i!==emojiIndex && m.characterToGlyph(cp)>0);
      if(selected<0)throw Error('Some characters need a different PDF font. Use Print and choose Save as PDF for this document.');
     }
-    if(selected!==family&&run){groups.push([family,run]);run='';}family=selected;run+=ch;
+    if(selected!==family&&run){groups.push([family,run]);run='';}family=selected;run+=encoded;
    }
    if(run)groups.push([family,run]);
    if(groups.some(g=>g[0]!==0)){
@@ -144,7 +157,7 @@
    // Keep the existing HTML renderer for images, rich content and row spans.
    function paintGrid(){
     if(!sheet.matches('table.sheet[data-preserve-columns]')||
-       savedColumns.length!==1||(!tile&&savedColumns[0].children.length<20)||
+       savedColumns.length!==1||(!tile&&!hasEmoji&&savedColumns[0].children.length<20)||
        sheet.querySelector('img,svg,canvas,td[rowspan]:not([rowspan="1"])'))return false;
     const col=Array.from(savedColumns[0].children,c=>parseFloat(c.style.width));
     if(col.some(x=>!(x>0)))return false;
@@ -261,6 +274,18 @@
   }else await doc.html(holder,options);
   if(layout&&layout.scale==='Page'&&doc.getNumberOfPages()!==1)
    throw Error('The content cannot fit on a single page. Choose a larger paper size or Fit width.');
+  if(hasEmoji){
+   // Restore the original scalar as a UTF-16BE pair before writing ToUnicode.
+   // PDFBox still checks the full, unmodified input against extracted text.
+   const unicode=metadata[emojiIndex].toUnicode;
+   for(const gid of Object.keys(unicode)){
+    const alias=unicode[gid];
+    if(alias>=0xE000 && alias<0xEB00){
+     const pair=String.fromCodePoint(alias-0xE000+0x1F000);
+     unicode[gid]=pair.charCodeAt(0)*65536+pair.charCodeAt(1);
+    }
+   }
+  }
   const bytes=new Uint8Array(doc.output('arraybuffer'));
   if(bytes.length>64*1024*1024)throw Error('The PDF exceeds the 64 MB export limit.');
   window.wReaderPdf={state:'done',bands:ends.length>1?ends:[],bytes:bytes,size:bytes.length,pages:doc.getNumberOfPages()};

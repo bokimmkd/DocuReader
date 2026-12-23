@@ -41,6 +41,12 @@ import com.blw.documentreader.data.LibraryActions
 import com.blw.documentreader.monetization.InlineBanner
 import com.blw.documentreader.monetization.BannerVisibility
 
+@Composable
+internal fun compactLibraryLayout(): Boolean {
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    return config.screenHeightDp < 500 && config.screenWidthDp > config.screenHeightDp
+}
+
 private val LibraryBlue = Color(0xFF0869E8)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -206,44 +212,29 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
     val tags = listOf("All tags") + vm.recent.flatMap { it.tags.split(',') }
         .map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.sorted()
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Library", fontSize = 18.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold)
-                val period = when {
-                    collection != "Recent" -> "Saved in Library"
-                    vm.recentDays == 1 -> "Last 24 hours"
-                    else -> "Last ${vm.recentDays} days"
-                }
-                val count = if (filter != "All" || search.isNotBlank() || category != "All categories" || tag != "All tags")
-                    entries.size.toString() + " of " + allEntries.size else entries.size.toString()
-                Text("$count documents · $period", fontSize = 10.sp, lineHeight = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            IconButton(onClick = { manageCategories = true }) { Icon(Icons.Default.FolderOpen, "Manage categories", Modifier.size(20.dp)) }
-            Button(onClick = onAdd, modifier = Modifier.height(38.dp), shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = LibraryBlue, contentColor = Color.White)) {
-                Icon(Icons.Default.Add, null, Modifier.size(17.dp))
-                Text("Add", fontSize = 12.sp, lineHeight = 16.sp)
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    val compact = compactLibraryLayout()
+    var showFilters by rememberSaveable(compact) { mutableStateOf(false) }
+    val filtered = filter != "All" || search.isNotBlank() || category != "All categories" || tag != "All tags"
+    val count = if (filtered) "${entries.size} of ${allEntries.size}" else entries.size.toString()
+    val collections: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf("Saved", "Recent").forEach { label ->
                 val chosen = collection == label
                 Surface(color = if (chosen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(8.dp), modifier = Modifier.weight(1f)) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 30.dp)
+                    Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 30.dp)
                         .selectable(selected = chosen, role = androidx.compose.ui.semantics.Role.Tab,
                             onClick = { collection = label; selected = arrayListOf() })
-                        .padding(horizontal = 12.dp, vertical = 3.dp),
+                        .padding(horizontal = if (compact) 4.dp else 12.dp, vertical = 3.dp),
                         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        if (chosen) { Icon(Icons.Default.Check, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)) }
-                        Text(label, style = MaterialTheme.typography.labelLarge)
+                        if (chosen && !compact) { Icon(Icons.Default.Check, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)) }
+                        Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
         }
+    }
+    val controls: @Composable () -> Unit = {
         // BasicTextField avoids Material's large built-in vertical content padding.
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp)
             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(9.dp))
@@ -277,6 +268,62 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
                 LibraryFilter(category, categories, { category = it }, Modifier.weight(1f))
                 LibraryFilter(tag, tags, { tag = it }, Modifier.weight(1f), Icons.Default.Label)
                 LibraryFilter(order, listOf("Recent", "Name", "Type"), { order = it }, Modifier.width(92.dp), Icons.Default.Sort)
+            }
+        }
+    }
+    if (compact && showFilters) {
+        WReaderAlertDialog(
+            onDismissRequest = { showFilters = false },
+            title = { WReaderDialogTitle("Search and filters") },
+            text = { Column(Modifier.fillMaxWidth()) { controls() } },
+            dismissButton = { TextButton(onClick = {
+                search = ""
+                filter = "All"
+                category = "All categories"
+                tag = "All tags"
+                order = "Recent"
+            }) { Text("Reset") } },
+            confirmButton = { Button(onClick = { showFilters = false }) { Text("Show (${entries.size})") } }
+        )
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+        if (!compact) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Library", fontSize = 18.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold)
+                    val period = when {
+                        collection != "Recent" -> "Saved in Library"
+                        vm.recentDays == 1 -> "Last 24 hours"
+                        else -> "Last ${vm.recentDays} days"
+                    }
+                    Text("$count documents · $period", fontSize = 10.sp, lineHeight = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = { manageCategories = true }) { Icon(Icons.Default.FolderOpen, "Manage categories", Modifier.size(20.dp)) }
+                Button(onClick = onAdd, modifier = Modifier.height(38.dp), shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LibraryBlue, contentColor = Color.White)) {
+                    Icon(Icons.Default.Add, null, Modifier.size(17.dp))
+                    Text("Add", fontSize = 12.sp, lineHeight = 16.sp)
+                }
+            }
+            collections(Modifier.fillMaxWidth().padding(bottom = 4.dp))
+            controls()
+        } else if (selected.isEmpty()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) {
+                    Text("Library · $count", Modifier.widthIn(max = 172.dp).padding(end = 12.dp),
+                        style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                collections(Modifier.weight(1f))
+                val active = filtered || order != "Recent"
+                IconButton(onClick = { showFilters = true }) {
+                    BadgedBox(badge = { if (active) Badge() }) {
+                        Icon(Icons.Default.Search, if (active) "Search and filters, active" else "Search and filters")
+                    }
+                }
+                IconButton(onClick = { manageCategories = true }) { Icon(Icons.Default.FolderOpen, "Manage categories") }
+                IconButton(onClick = onAdd) { Icon(Icons.Default.Add, "Add", tint = MaterialTheme.colorScheme.primary) }
             }
         }
         if (selected.isNotEmpty()) {

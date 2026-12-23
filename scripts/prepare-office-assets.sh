@@ -39,3 +39,11 @@ done
 curl --fail --location --retry 2 "https://raw.githubusercontent.com/notofonts/noto-fonts/$FONT_REF/LICENSE" --output "$PDF_ASSETS/licenses/NotoSans-OFL.txt"
 test -s "$PDF_ASSETS/jspdf.umd.min.js"
 test -s "$PDF_ASSETS/html2canvas.min.js"
+
+# Offline outline emoji and matching PDF character maps for the pinned jsPDF.
+EMOJI_REF=ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9
+curl -fsSL --retry 2 "https://raw.githubusercontent.com/google/fonts/$EMOJI_REF/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf" -o "$OFFICE_TMP/emoji.ttf"
+curl -fsSL --retry 2 "https://raw.githubusercontent.com/google/fonts/$EMOJI_REF/ofl/notoemoji/OFL.txt" -o "$PDF_ASSETS/licenses/NotoEmoji-OFL.txt"
+test -s "$PDF_ASSETS/licenses/NotoEmoji-OFL.txt"
+python3 -m pip install --quiet --target "$OFFICE_TMP/font-build" 'fonttools==4.61.1'
+PYTHONPATH="$OFFICE_TMP/font-build" python3 scripts/prepare-emoji-font.py "$OFFICE_TMP/emoji.ttf" "$PDF_ASSETS"
