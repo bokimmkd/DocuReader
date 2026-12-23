@@ -75,7 +75,7 @@ class AdConsent(private val activity: ComponentActivity, private val onAllowed: 
 fun BottomBanner(hasNavigation: Boolean, active: Boolean = true) = ReaderBanner(false, hasNavigation, active)
 
 @Composable
-fun InlineBanner(active: Boolean = true) = ReaderBanner(true, false, active)
+fun InlineBanner(active: Boolean = true, firstPlacement: Boolean = false) = ReaderBanner(true, false, active, firstPlacement)
 
 @Composable
 private fun AdDivider(height: androidx.compose.ui.unit.Dp) {
@@ -86,7 +86,7 @@ private fun AdDivider(height: androidx.compose.ui.unit.Dp) {
 }
 
 @Composable
-private fun ReaderBanner(inline: Boolean, hasNavigation: Boolean, active: Boolean) {
+private fun ReaderBanner(inline: Boolean, hasNavigation: Boolean, active: Boolean, firstPlacement: Boolean = false) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val orientation = LocalConfiguration.current.orientation
@@ -106,9 +106,9 @@ private fun ReaderBanner(inline: Boolean, hasNavigation: Boolean, active: Boolea
                 val resumed by lifecycle.currentStateAsState()
                 val visible = active && resumed == Lifecycle.State.RESUMED
                 var started by remember { mutableStateOf(false) }
-                LaunchedEffect(visible) {
+                LaunchedEffect(visible, firstPlacement) {
                     if (visible && !started) {
-                        delay(if (inline) 350L else 250L)
+                        delay(BannerVisibility.delayMillis(inline, firstPlacement))
                         started = true
                     }
                 }

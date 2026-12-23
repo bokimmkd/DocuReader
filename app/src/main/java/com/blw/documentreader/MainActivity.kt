@@ -356,17 +356,16 @@ class MainActivity : ComponentActivity() {
                     vm.saveToolTarget(target.custom)
                 }
             }
+            val compact = compactLandscape()
             Scaffold(
                 containerColor = readingColors?.background ?: MaterialTheme.colorScheme.background,
                 topBar = {
-                    if (vm.current == null && tab == 1 && compactLibraryLayout()) {
-                        Spacer(Modifier.fillMaxWidth().statusBarsPadding())
-                    } else if (vm.current == null && !(tab == 2 && vm.toolReady)) {
+                    if (vm.current == null && !(tab == 2 && vm.toolReady)) {
                         Surface(color = MaterialTheme.colorScheme.background) {
                             Row(
                                 Modifier.fillMaxWidth().statusBarsPadding()
-                                    .padding(horizontal = 14.dp, vertical = 3.dp)
-                                    .height(60.dp)
+                                    .padding(horizontal = 14.dp, vertical = if (compact) 1.dp else 3.dp)
+                                    .heightIn(min = if (compact) 18.dp else 60.dp)
                                     .background(
                                         if (dark) Color(0xFF252525) else Color(0xFFE9EFF6),
                                         RoundedCornerShape(17.dp)
@@ -377,14 +376,15 @@ class MainActivity : ComponentActivity() {
                                 androidx.compose.foundation.Image(
                                     painter = androidx.compose.ui.res.painterResource(R.drawable.wreader_header_transparent),
                                     contentDescription = "W Reader",
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(if (compact) 16.dp else 44.dp)
                                 )
-                                Spacer(Modifier.width(11.dp))
+                                Spacer(Modifier.width(if (compact) 5.dp else 11.dp))
                                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                    Text("W Reader", fontSize = 19.sp, lineHeight = 23.sp,
+                                    Text("W Reader", fontSize = if (compact) 12.sp else 19.sp,
+                                        lineHeight = if (compact) 16.sp else 23.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface)
-                                    Text("Documents · Books · Images", fontSize = 11.sp, lineHeight = 15.sp,
+                                    if (!compact) Text("Documents · Books · Images", fontSize = 11.sp, lineHeight = 15.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
@@ -415,8 +415,8 @@ class MainActivity : ComponentActivity() {
                         if (vm.current == null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 5.dp)
-                                    .height(56.dp)
+                                    .padding(start = 14.dp, end = 14.dp, top = 5.dp, bottom = if (compact) 1.dp else 5.dp)
+                                    .height(if (compact) 48.dp else 56.dp)
                                     .background(navBackground, RoundedCornerShape(17.dp)),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -440,7 +440,7 @@ class MainActivity : ComponentActivity() {
                                             icons[index], contentDescription = label,
                                             tint = tint, modifier = Modifier.size(21.dp)
                                         )
-                                        Spacer(Modifier.height(3.dp))
+                                        if (!compact) Spacer(Modifier.height(3.dp))
                                         Text(
                                             label, fontSize = 11.sp, maxLines = 1,
                                             color = tint,

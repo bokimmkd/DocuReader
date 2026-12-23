@@ -1,6 +1,12 @@
 package com.blw.documentreader.monetization
 
 internal object BannerVisibility {
+    fun delayMillis(inline: Boolean, firstPlacement: Boolean) = when {
+        !inline -> 250L
+        firstPlacement -> 0L
+        else -> 100L
+    }
+
     // The request gate is independent of AdMob's impression criteria. Short landscape
     // viewports still qualify when the row covers at least half the viewport.
     fun enough(top: Int, height: Int, start: Int, end: Int): Boolean {

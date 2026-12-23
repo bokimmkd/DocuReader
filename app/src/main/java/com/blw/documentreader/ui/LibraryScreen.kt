@@ -41,10 +41,12 @@ import com.blw.documentreader.data.LibraryActions
 import com.blw.documentreader.monetization.InlineBanner
 import com.blw.documentreader.monetization.BannerVisibility
 
+internal fun shortLandscape(width: Int, height: Int) = height in 1..499 && width > height
+
 @Composable
-internal fun compactLibraryLayout(): Boolean {
+internal fun compactLandscape(): Boolean {
     val config = androidx.compose.ui.platform.LocalConfiguration.current
-    return config.screenHeightDp < 500 && config.screenWidthDp > config.screenHeightDp
+    return shortLandscape(config.screenWidthDp, config.screenHeightDp)
 }
 
 private val LibraryBlue = Color(0xFF0869E8)
@@ -212,7 +214,7 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
     val tags = listOf("All tags") + vm.recent.flatMap { it.tags.split(',') }
         .map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.sorted()
 
-    val compact = compactLibraryLayout()
+    val compact = compactLandscape()
     var showFilters by rememberSaveable(compact) { mutableStateOf(false) }
     val filtered = filter != "All" || search.isNotBlank() || category != "All categories" || tag != "All tags"
     val count = if (filtered) "${entries.size} of ${allEntries.size}" else entries.size.toString()
@@ -222,7 +224,7 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
                 val chosen = collection == label
                 Surface(color = if (chosen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(8.dp), modifier = Modifier.weight(1f)) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 30.dp)
+                    Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 40.dp else 30.dp)
                         .selectable(selected = chosen, role = androidx.compose.ui.semantics.Role.Tab,
                             onClick = { collection = label; selected = arrayListOf() })
                         .padding(horizontal = if (compact) 4.dp else 12.dp, vertical = 3.dp),
@@ -317,13 +319,13 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
                 }
                 collections(Modifier.weight(1f))
                 val active = filtered || order != "Recent"
-                IconButton(onClick = { showFilters = true }) {
+                IconButton(onClick = { showFilters = true }, modifier = Modifier.size(40.dp)) {
                     BadgedBox(badge = { if (active) Badge() }) {
                         Icon(Icons.Default.Search, if (active) "Search and filters, active" else "Search and filters")
                     }
                 }
-                IconButton(onClick = { manageCategories = true }) { Icon(Icons.Default.FolderOpen, "Manage categories") }
-                IconButton(onClick = onAdd) { Icon(Icons.Default.Add, "Add", tint = MaterialTheme.colorScheme.primary) }
+                IconButton(onClick = { manageCategories = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.FolderOpen, "Manage categories") }
+                IconButton(onClick = onAdd, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, "Add", tint = MaterialTheme.colorScheme.primary) }
             }
         }
         if (selected.isNotEmpty()) {
@@ -361,7 +363,7 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
             }
         } else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
           val firstAd = LibraryActions.firstAd(maxHeight.value)
-          LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 8.dp)) {
+          LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = if (compact) 2.dp else 8.dp)) {
             entries.forEachIndexed { index, doc ->
               item(key = doc.uri) {
                 LaunchedEffect(doc.uri, vm.availabilityEpoch) { vm.checkAvailability(doc) }
@@ -373,7 +375,7 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
                         if (selected.isNotEmpty()) toggle(doc.uri)
                         else if (missing) unavailableDoc = doc
                         else onOpenFiltered(doc, entries)
-                    }, onLongClick = { toggle(doc.uri) }).padding(vertical = 3.dp),
+                    }, onLongClick = { toggle(doc.uri) }).padding(vertical = if (compact) 0.dp else 3.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(32.dp).background(formatColor(doc.type).copy(alpha = .12f), RoundedCornerShape(8.dp)),
                         contentAlignment = Alignment.Center) {
@@ -459,7 +461,7 @@ fun LibraryScreen(vm: MainViewModel, onOpen: (DocumentEntry) -> Unit, onAdd: () 
                               layout.viewportStartOffset, layout.viewportEndOffset)
                       }
                   }
-                  InlineBanner(active = visible)
+                  InlineBanner(active = visible, firstPlacement = index + 1 == firstAd)
               }
             }
           }

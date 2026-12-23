@@ -202,6 +202,34 @@ def main():
  finally:
   adb('shell','wm','size','reset')
   adb('shell','wm','density','reset')
+ # Confirm that the short landscape header, filters and document list coexist.
+ adb('shell','wm','user-rotation','lock','1')
+ try:
+  time.sleep(2)
+  tap('Home')
+  await_node('Open document')
+  capture('landscape-home')
+  tap('Library')
+  await_node('Search and filters')
+  tap('Recent')
+  await_node('release-image.png')
+  await_node('W Reader')
+  capture('landscape-library')
+  with Image.open(ROOT/'landscape-library.png') as im:
+   assert im.width > im.height
+  tap('Search and filters')
+  await_node('Reset')
+  capture('landscape-filters')
+  adb('shell','input','keyevent','KEYCODE_BACK')
+  await_node('release-image.png')
+  tap('Tools')
+  await_node('Convert to PDF')
+  capture('landscape-tools')
+  tap('Settings')
+  await_node('Appearance')
+  capture('landscape-settings')
+ finally:
+  adb('shell','wm','user-rotation','lock','0')
  print('PASS: actual release-AAB APK cold start/resume pixels, EPUB appearance, Word/Excel/image reader controls and Library removal/Undo.')
 
 try:

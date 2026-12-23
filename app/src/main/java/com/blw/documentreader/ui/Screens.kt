@@ -94,7 +94,7 @@ private fun DocumentBadge(type: String) {
 @Composable
 private fun DocumentRow(doc: DocumentEntry, onFavorite: () -> Unit, onOpen: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
-        .clickable(onClick = onOpen).padding(horizontal = 4.dp, vertical = 3.dp),
+        .clickable(onClick = onOpen).padding(horizontal = 4.dp, vertical = if (compactLandscape()) 0.dp else 3.dp),
         verticalAlignment = Alignment.CenterVertically) {
         DocumentBadge(doc.type)
         Spacer(Modifier.width(10.dp))
@@ -159,43 +159,62 @@ fun HomeScreen(
     reopen: (DocumentEntry) -> Unit,
     onLibrary: (String) -> Unit
 ) {
+    val compact = compactLandscape()
     val recents = vm.recent.filter { it.isRecent(days = vm.recentDays) }
         .sortedByDescending { it.openedAt }.take(3)
     val favorites = vm.recent.filter { it.favorite }.take(3)
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 5.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        item {
-            Button(onClick = openPicker, modifier = Modifier.fillMaxWidth().height(44.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)) {
-                Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(9.dp))
-                Text("Open document", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-        item {
-            Row(Modifier.fillMaxWidth().padding(top = 5.dp),
+        contentPadding = if (compact) PaddingValues(vertical = 1.dp) else PaddingValues(top = 5.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 2.dp)) {
+        if (compact) item {
+            LazyRow(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FormatCard("PDF", Icons.Default.PictureAsPdf, PdfRed, false,
-                    { onLibrary("PDF") }, modifier = Modifier.weight(1f))
-                FormatCard("Word", Icons.Default.Description, WordBlue, false,
-                    { onLibrary("Word") }, modifier = Modifier.weight(1f))
-                FormatCard("Excel", Icons.Default.TableChart, ExcelGreen, false,
-                    { onLibrary("Excel") }, modifier = Modifier.weight(1f))
-                FormatCard("TXT", Icons.Default.TextSnippet, TextGrey, false,
-                    { onLibrary("TXT") }, modifier = Modifier.weight(1f))
+                item {
+                    Button(onClick = openPicker, modifier = Modifier.heightIn(min = 40.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                        Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open document", fontSize = 13.sp)
+                    }
+                }
+                items(listOf("PDF", "Word", "Excel", "TXT", "CSV", "PowerPoint", "EPUB", "RTF", "ODT", "Images")) { label ->
+                    AssistChip(onClick = { onLibrary(label) }, label = { Text(label, fontSize = 12.sp) })
+                }
             }
-        }
-        item {
-            LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                items(listOf("CSV","PowerPoint","EPUB","RTF","ODT","Images")) { label ->
-                    AssistChip(onClick={onLibrary(label)},label={Text(label,fontSize=11.sp)})
+        } else {
+            item {
+                Button(onClick = openPicker, modifier = Modifier.fillMaxWidth().height(44.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)) {
+                    Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(9.dp))
+                    Text("Open document", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth().padding(top = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FormatCard("PDF", Icons.Default.PictureAsPdf, PdfRed, false,
+                        { onLibrary("PDF") }, modifier = Modifier.weight(1f))
+                    FormatCard("Word", Icons.Default.Description, WordBlue, false,
+                        { onLibrary("Word") }, modifier = Modifier.weight(1f))
+                    FormatCard("Excel", Icons.Default.TableChart, ExcelGreen, false,
+                        { onLibrary("Excel") }, modifier = Modifier.weight(1f))
+                    FormatCard("TXT", Icons.Default.TextSnippet, TextGrey, false,
+                        { onLibrary("TXT") }, modifier = Modifier.weight(1f))
+                }
+            }
+            item {
+                LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    items(listOf("CSV","PowerPoint","EPUB","RTF","ODT","Images")) { label ->
+                        AssistChip(onClick={onLibrary(label)},label={Text(label,fontSize=11.sp)})
+                    }
                 }
             }
         }
         item {
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 34.dp),
+            Row(Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 4.dp).heightIn(min = if (compact) 32.dp else 34.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Recent", fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -207,14 +226,14 @@ fun HomeScreen(
         if (recents.isEmpty()) item {
             Text("Your opened documents will appear here",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp, modifier = Modifier.padding(vertical = 9.dp))
+                fontSize = 12.sp, modifier = Modifier.padding(vertical = if (compact) 2.dp else 9.dp))
         }
         items(recents, key = { "recent:" + it.uri }) { doc ->
             DocumentRow(doc, onFavorite = { vm.favorite(doc) }, onOpen = { reopen(doc) })
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha=.45f))
         }
         item {
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 34.dp),
+            Row(Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 4.dp).heightIn(min = if (compact) 32.dp else 34.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Favorites", fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -224,7 +243,7 @@ fun HomeScreen(
             }
         }
         if (favorites.isEmpty()) item {
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            Row(Modifier.fillMaxWidth().padding(vertical = if (compact) 2.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.StarBorder, null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -598,7 +617,7 @@ private fun ToolChoice(icon: androidx.compose.ui.graphics.vector.ImageVector,
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (compactLandscape()) 3.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(42.dp).clip(MaterialTheme.shapes.medium)
                 .background(color.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
@@ -642,8 +661,9 @@ fun ToolsStartScreen(onChoosePdf: () -> Unit, onConvert: () -> Unit, onSign: () 
         },
         dismissButton = { TextButton(onClick = { showScanOffer = false }) { Text("Cancel") } }
     )
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val compact = compactLandscape()
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = if (compact) 2.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 10.dp)) {
         ToolChoice(Icons.Default.PictureAsPdf, "Convert to PDF", "Documents, books or images · Save as PDF", BrandBlue, onConvert)
         ToolChoice(Icons.Default.CameraAlt, "Scan with ScanCabinet", "Scan paper documents to PDF", BrandBlue, onClick = {
             val scan = Intent(Intent.ACTION_VIEW).setClassName(scanPackage, "$scanPackage.MainActivity")
@@ -861,7 +881,8 @@ private fun PdfPageTile(page: ToolPage, index: Int, selected: Boolean, onClick: 
 @Composable
 private fun SettingsAction(icon: androidx.compose.ui.graphics.vector.ImageVector,
                            title: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 32.dp)
+    val paired = compactLandscape() && LocalConfiguration.current.screenWidthDp >= 560 && LocalDensity.current.fontScale <= 1.3f
+    Row(Modifier.fillMaxWidth(if (paired) .5f else 1f).heightIn(min = if (paired) 40.dp else 32.dp)
         .clip(androidx.compose.foundation.shape.RoundedCornerShape(9.dp))
         .clickable(onClick = onClick).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -875,6 +896,7 @@ private fun SettingsAction(icon: androidx.compose.ui.graphics.vector.ImageVector
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(vm: MainViewModel, removeAds: () -> Unit, restore: () -> Unit,
                    price: String, adFree: Boolean, privacy: () -> Unit,
@@ -899,6 +921,7 @@ fun SettingsScreen(vm: MainViewModel, removeAds: () -> Unit, restore: () -> Unit
             else usageError = true
         }) { Text(if (analytics) "Turn off" else "Turn on") } },
         dismissButton = { TextButton(onClick = { usageDialog = false }) { Text("Cancel") } })
+    val compact = compactLandscape()
     val closedTest = !billingAvailable
     val priceLoading = price.contains("Loading", ignoreCase = true)
     val priceAvailable = !closedTest && !priceLoading && price.isNotBlank() &&
@@ -940,7 +963,7 @@ fun SettingsScreen(vm: MainViewModel, removeAds: () -> Unit, restore: () -> Unit
             Switch(checked = vm.remember, onCheckedChange = vm::updateRemember)
         }
         HorizontalDivider()
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 1.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Icon(Icons.Default.Diamond, null, Modifier.size(19.dp), tint = Color(0xFFE5B530))
@@ -999,28 +1022,30 @@ fun SettingsScreen(vm: MainViewModel, removeAds: () -> Unit, restore: () -> Unit
             Text("Data & help", fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
         val duration = if (vm.recentDays == 1) "1 day" else "${vm.recentDays} days"
-        SettingsAction(Icons.Default.Schedule, "Keep Recent files · $duration", {
-            retentionInput = vm.recentDays.toString()
-        })
-        SettingsAction(Icons.Default.History, "Clear Recent History", { clearDialog = true })
-        SettingsAction(Icons.Default.SystemUpdate, "Check for updates", checkUpdates)
-        SettingsAction(Icons.Default.StarRate, "Rate app", rateApp)
-        SettingsAction(Icons.Default.Share, "Share app", {
-            val share = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "W Reader")
-                putExtra(Intent.EXTRA_TEXT, "W Reader · https://play.google.com/store/apps/details?id=com.blw.wreader")
-            }
-            try {
-                context.startActivity(Intent.createChooser(share, "Share W Reader"))
-            } catch (_: ActivityNotFoundException) {
-                vm.report("No app is available to share the link.")
-            }
-        })
-        SettingsAction(Icons.Default.HelpOutline, "Help & Feedback", feedback)
-        SettingsAction(Icons.Default.Shield, "Privacy Policy", privacy)
-        SettingsAction(Icons.Default.Analytics, "Usage analytics · " + if (analytics) "On" else "Off", { usageError = false; usageDialog = true })
-        if (com.blw.documentreader.BuildConfig.MONETIZATION_ENABLED) SettingsAction(Icons.Default.Security, "Ad privacy options", privacyOptions)
+        FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = 2) {
+            SettingsAction(Icons.Default.Schedule, "Keep Recent files · $duration", {
+                retentionInput = vm.recentDays.toString()
+            })
+            SettingsAction(Icons.Default.History, "Clear Recent History", { clearDialog = true })
+            SettingsAction(Icons.Default.SystemUpdate, "Check for updates", checkUpdates)
+            SettingsAction(Icons.Default.StarRate, "Rate app", rateApp)
+            SettingsAction(Icons.Default.Share, "Share app", {
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "W Reader")
+                    putExtra(Intent.EXTRA_TEXT, "W Reader · https://play.google.com/store/apps/details?id=com.blw.wreader")
+                }
+                try {
+                    context.startActivity(Intent.createChooser(share, "Share W Reader"))
+                } catch (_: ActivityNotFoundException) {
+                    vm.report("No app is available to share the link.")
+                }
+            })
+            SettingsAction(Icons.Default.HelpOutline, "Help & Feedback", feedback)
+            SettingsAction(Icons.Default.Shield, "Privacy Policy", privacy)
+            SettingsAction(Icons.Default.Analytics, "Usage analytics · " + if (analytics) "On" else "Off", { usageError = false; usageDialog = true })
+            if (com.blw.documentreader.BuildConfig.MONETIZATION_ENABLED) SettingsAction(Icons.Default.Security, "Ad privacy options", privacyOptions)
+        }
         HorizontalDivider()
         Text("W Reader ${com.blw.documentreader.BuildConfig.VERSION_NAME} · English", fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
