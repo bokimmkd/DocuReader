@@ -143,8 +143,14 @@ class ExtendedFormatsTest {
                         com.blw.documentreader.data.DocumentStore(context).recentDays())
                 }
                 field.text = "7"
-                device.waitForIdle()
-                device.findObject(By.text("Save")).click()
+                assertTrue("Retention input did not update", device.wait(Until.hasObject(
+                    By.textContains("7").clazz("android.widget.EditText")), 5000))
+                inst.waitForIdleSync()
+                val save = device.wait(Until.findObject(By.text("Save")), 5000)
+                assertNotNull("Save not visible", save)
+                save!!.click()
+                assertTrue("Retention dialog did not close", device.wait(Until.gone(
+                    By.clazz("android.widget.EditText")), 5000))
                 assertEquals(7, com.blw.documentreader.data.DocumentStore(context).recentDays())
                 scenario.recreate()
                 assertNotNull(reveal("Keep Recent files · 7 days"))

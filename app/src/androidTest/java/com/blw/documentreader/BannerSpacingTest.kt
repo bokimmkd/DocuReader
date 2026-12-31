@@ -20,10 +20,15 @@ class BannerSpacingTest {
         fun settle() { inst.waitForIdleSync(); Thread.sleep(350); inst.waitForIdleSync() }
         try {
             for (portrait in listOf(true, false)) {
-                if (portrait) device.setOrientationNatural() else device.setOrientationLeft()
-                device.waitForIdle()
                 val direction = if (portrait) "portrait" else "landscape"
                 ActivityScenario.launch(BannerTestActivity::class.java).use { scenario ->
+                    // Pixel Launcher can force portrait between scenarios. Rotate the test
+                    // activity itself, then observe the actual display and resource orientation.
+                    val orientation = if (portrait) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    scenario.onActivity { it.requestedOrientation = orientation }
+                    if (portrait) device.setOrientationNatural() else device.setOrientationLeft()
+                    device.waitForIdle()
                     for (name in listOf("Home","PDF","EPUB","Library","Ad-Free")) {
                         // Rotation may recreate the activity after launch. Its default mode
                         // is PDF, which has no navigation probe. Wait for the right window
@@ -34,7 +39,7 @@ class BannerSpacingTest {
                         var configured: BannerTestActivity? = null
                         while (!ready && SystemClock.uptimeMillis() < deadline) {
                             scenario.onActivity { a ->
-                                if (a.resources.configuration.orientation == wanted && a.hasWindowFocus()) {
+                                if (a.resources.configuration.orientation == wanted && a.window.decorView.isShown) {
                                     if (configured !== a) {
                                         a.mode = name
                                         a.filled = false
@@ -47,7 +52,13 @@ class BannerSpacingTest {
                             }
                             if (!ready) settle()
                         }
-                        assertTrue("$name $direction did not lay out in the requested orientation", ready)
+                        if (!ready) {
+                            device.takeScreenshot(File(output,"orientation-failure.png"))
+                            scenario.onActivity { a ->
+                                fail("$name $direction not ready: ${a.mode}, ${a.resources.configuration}, prev=${a.prev}, next=${a.next}")
+                            }
+                        }
+                        assertEquals("$name $direction display", portrait, device.displayHeight > device.displayWidth)
                         var y = 0f
                         scenario.onActivity { a ->
                             assertSame(configured, a)
