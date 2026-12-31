@@ -109,7 +109,7 @@ class WorkflowFeaturesTest {
                         }
                         assertTrue("Zoom on page 1 changed page 2 pixels ($changed/$samples)", changed < samples / 200)
                     } finally { after.recycle() }
-                    device.findObject(By.desc("Share options")).click(); click("Single page")
+                    awaitControl(By.desc("Share options")).click(); click("Single page")
                     assertTrue(device.wait(Until.hasObject(By.desc("Page 2")), 10000))
                     assertFalse(device.hasObject(By.desc("Page 1")))
                     val dir = File(context.getExternalFilesDir(null), "workflow-qa").also { it.mkdirs() }
@@ -215,7 +215,9 @@ class WorkflowFeaturesTest {
             Unit
         } finally {out.delete()}
     }
-    private fun click(text:String){assertTrue(device.wait(Until.hasObject(By.text(text)),10000));device.findObject(By.text(text)).click();device.waitForIdle()}
+    private fun awaitControl(selector: BySelector): UiObject2 =
+        requireNotNull(device.wait(Until.findObject(selector), 10000)) { "Missing control: $selector" }
+    private fun click(text:String){awaitControl(By.text(text)).click();device.waitForIdle()}
     @Test fun libraryBackRetainsPdfFilterAndRemovalUndoPreservesSource() {
         val store=DocumentStore(context);val original=store.load();val remembered=store.rememberPosition();val source=pdf();val sourceUri=uri(source)
         store.save(listOf(DocumentEntry(sourceUri.toString(),"workflow-source.pdf","PDF",addedAt=1)))
@@ -228,18 +230,18 @@ class WorkflowFeaturesTest {
             click("Go to");val pageInput=device.wait(Until.findObject(By.clazz("android.widget.EditText")),10000);assertNotNull("Page dialog input",pageInput);pageInput!!.text="2";click("Go")
             assertTrue(device.wait(Until.hasObject(By.text("2 / 2")),10000));click("Tools");click("Stamp PDF")
             assertTrue(device.wait(Until.hasObject(By.text("Page 2")),10000));click("Cancel")
-            device.findObject(By.desc("Share options")).click();click("Share with password")
+            awaitControl(By.desc("Share options")).click();click("Share with password")
             assertTrue(device.wait(Until.hasObject(By.text("Protect & share")),10000));click("Cancel");device.pressBack()
             assertTrue(device.wait(Until.hasObject(By.text("workflow-source.pdf")),10000))
             var state:LibraryState?=null
             it.onActivity{a->state=androidx.lifecycle.ViewModelProvider(a)[MainViewModel::class.java].libraryState}
             assertEquals("PDF",state!!.type)
-            device.findObject(By.desc("Document actions")).click();click("Remove from Library");click("Remove")
+            awaitControl(By.desc("Document actions")).click();click("Remove from Library");click("Remove")
             assertTrue(source.isFile);assertTrue(device.wait(Until.hasObject(By.text("Undo")),10000));click("Undo")
             assertTrue(device.wait(Until.hasObject(By.text("workflow-source.pdf")),10000));assertTrue(source.isFile)
-            device.findObject(By.desc("Document actions")).click();assertFalse(device.hasObject(By.text("Convert to PDF")))
+            awaitControl(By.desc("Document actions")).click();assertFalse(device.hasObject(By.text("Convert to PDF")))
             click("PDF tools");click("Stamp PDF");assertTrue(device.wait(Until.hasObject(By.text("Page 1")),10000));click("Cancel")
-            device.findObject(By.desc("Document actions")).click();click("PDF tools");click("Extract pages")
+            awaitControl(By.desc("Document actions")).click();click("PDF tools");click("Extract pages")
             assertTrue(device.wait(Until.hasObject(By.text("Extract selected pages")),15000));click("Cancel");device.pressBack()
             assertTrue(device.wait(Until.hasObject(By.text("workflow-source.pdf")),10000))
         } } finally {store.save(original);store.setRememberPosition(remembered)}
@@ -259,7 +261,7 @@ class WorkflowFeaturesTest {
             assertNotNull(sizeLabel);assertTrue("Pinch did not increase Aa text size",sizeLabel!!.text.substringAfter(":").trim().toInt()>18)
             click("Done")
             assertTrue(device.wait(Until.hasObject(By.text("Next ›")),10000));click("Next ›")
-            device.findObject(By.desc("Bookmark page")).click();click("Bookmarks")
+            awaitControl(By.desc("Bookmark page")).click();click("Bookmarks")
             assertTrue(device.wait(Until.hasObject(By.textContains("through book")),10000));click("Done")
             val dir=File(context.getExternalFilesDir(null),"workflow-qa").also{it.mkdirs()}
             device.takeScreenshot(File(dir,"book-sepia.png"))
@@ -429,16 +431,16 @@ class WorkflowFeaturesTest {
         store.save(listOf(DocumentEntry(uri(source).toString(),"pdf-reading-test.pdf","PDF",addedAt=1)))
         try { ActivityScenario.launch<MainActivity>(Intent(context,MainActivity::class.java)).use { scenario ->
             assertTrue(device.wait(Until.hasObject(By.text("Library")),15000));click("Library")
-            device.findObject(By.desc("Document actions")).click();click("Book mode")
+            awaitControl(By.desc("Document actions")).click();click("Book mode")
             assertTrue(device.wait(Until.hasObject(By.desc("Bookmark page")),15000))
-            device.findObject(By.desc("Bookmark page")).click();click("Next")
+            awaitControl(By.desc("Bookmark page")).click();click("Next")
             assertTrue(device.wait(Until.hasObject(By.textContains("2 / 2")),10000))
-            device.findObject(By.desc("Bookmark page")).click();click("Bookmarks")
+            awaitControl(By.desc("Bookmark page")).click();click("Bookmarks")
             assertTrue(device.wait(Until.hasObject(By.text("Page 1")),10000));assertTrue(device.hasObject(By.text("Page 2")))
-            click("Done");device.findObject(By.desc("Share options")).click();click("Document view")
+            click("Done");awaitControl(By.desc("Share options")).click();click("Document view")
             assertTrue(device.wait(Until.hasObject(By.text("Go to")),10000));assertFalse(device.hasObject(By.text("Zoom")))
             device.pressBack();assertTrue(device.wait(Until.hasObject(By.desc("Document actions")),10000))
-            device.findObject(By.desc("Document actions")).click();click("Book mode");click("Bookmarks")
+            awaitControl(By.desc("Document actions")).click();click("Book mode");click("Bookmarks")
             assertTrue(device.wait(Until.hasObject(By.text("Page 1")),10000));assertTrue(device.hasObject(By.text("Page 2")))
         }} finally {store.save(before)}
     }

@@ -1,5 +1,7 @@
 package com.blw.documentreader
 
+import android.content.res.Configuration
+import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,17 +25,40 @@ class BannerSpacingTest {
                 val direction = if (portrait) "portrait" else "landscape"
                 ActivityScenario.launch(BannerTestActivity::class.java).use { scenario ->
                     for (name in listOf("Home","PDF","EPUB","Library","Ad-Free")) {
-                        scenario.onActivity { it.mode = name; it.filled = false }
-                        settle()
+                        // Rotation may recreate the activity after launch. Its default mode
+                        // is PDF, which has no navigation probe. Wait for the right window
+                        // and a completed layout before measuring the unchanged 16dp gaps.
+                        val wanted = if (portrait) Configuration.ORIENTATION_PORTRAIT else Configuration.ORIENTATION_LANDSCAPE
+                        val deadline = SystemClock.uptimeMillis() + 15000
+                        var ready = false
+                        var configured: BannerTestActivity? = null
+                        while (!ready && SystemClock.uptimeMillis() < deadline) {
+                            scenario.onActivity { a ->
+                                if (a.resources.configuration.orientation == wanted && a.hasWindowFocus()) {
+                                    if (configured !== a) {
+                                        a.mode = name
+                                        a.filled = false
+                                        configured = a
+                                    } else {
+                                        ready = a.mode == name && a.prev > 0f &&
+                                            (name == "PDF" || name == "EPUB" || a.next > 0f)
+                                    }
+                                }
+                            }
+                            if (!ready) settle()
+                        }
+                        assertTrue("$name $direction did not lay out in the requested orientation", ready)
                         var y = 0f
                         scenario.onActivity { a ->
+                            assertSame(configured, a)
+                            assertEquals(name, a.mode)
                             y = a.prev
                             val min = 16 * a.resources.displayMetrics.density - 1.5f
                             if (name == "Ad-Free") assertEquals(a.prev, a.next, 1f) else {
                                 assertTrue("$name $direction upper gap", a.top - a.prev >= min)
                                 assertTrue(a.bottom > a.top)
                                 if (name == "Home" || name == "Library")
-                                    assertTrue("$name $direction lower gap", a.next - a.bottom >= min)
+                                    assertTrue("$name $direction lower gap: ${a.next - a.bottom}px, min ${min}px", a.next - a.bottom >= min)
                             }
                             a.filled = true
                         }
