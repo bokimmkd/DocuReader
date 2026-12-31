@@ -237,12 +237,16 @@ class MainActivity : ComponentActivity() {
         val mime = DocumentFormats.mimeByType[doc.type] ?: "application/octet-stream"
         share(Uri.parse(doc.uri), mime, doc.name)
     }
+    override fun onPause() {
+        if (::billing.isInitialized) billing.leaveOffer()
+        super.onPause()
+    }
     override fun onResume() {
         super.onResume()
         resumeTick++
         vm.refreshAvailability()
         if (::reviews.isInitialized) reviews.observeUse()
-        if (::billing.isInitialized && BuildConfig.BILLING_ENABLED && optionalServicesReady) billing.restore(silent = true)
+        if (::billing.isInitialized && BuildConfig.BILLING_ENABLED && optionalServicesReady) billing.onResume()
     }
 
     @Composable
@@ -539,12 +543,17 @@ class MainActivity : ComponentActivity() {
                             initialAction = pendingPdfAction, onInitialActionHandled = { pendingPdfAction = null })
                         else ToolsStartScreen(onSign = { pickSignature.launch(arrayOf("application/pdf")) }, onChoosePdf = { pendingPdfAction = null; toolFromLibrary = false; pickTool.launch(arrayOf("application/pdf")) },
                             onConvert = { convertDocument.launch(DocumentFormats.pickerTypes.filterNot { it == "application/pdf" }.toTypedArray()) })
-                        else -> SettingsScreen(vm, removeAds = { billing.buy() }, restore = { billing.restore() },
-                            price = if (BuildConfig.BILLING_ENABLED) billing.localizedPrice else "Closed test",
-                            adFree = billing.adFree,
+                        else -> {
+                            DisposableEffect(billing) { onDispose { billing.leaveOffer() } }
+                            val shownPrice = if (BuildConfig.BILLING_ENABLED) billing.localizedPrice else "Closed test"
+                            SettingsScreen(vm, removeAds = { billing.buy(shownPrice) }, restore = { billing.restore() },
+                            price = shownPrice,
+                            adFree = billing.adFree, purchaseBusy = billing.purchaseBusy,
+                            purchasePending = billing.purchasePending,
                             checkUpdates = { updates.check(manual = true) }, rateApp = { reviews.openStore() },
                             privacy = { infoPage = "Privacy Policy" }, privacyOptions = { consent.showPrivacyOptions() },
                             feedback = { infoPage = "Help & Feedback" })
+                        }
                     }
                     if (vm.busy || preparingShare || outputBusy) {
                         Surface(Modifier.align(Alignment.Center), shape = MaterialTheme.shapes.medium,

@@ -3,6 +3,7 @@ package com.blw.documentreader
 import android.content.Context
 import android.os.Bundle
 import com.blw.documentreader.monetization.BannerEvent
+import com.blw.documentreader.monetization.CheckoutStep
 import com.blw.documentreader.data.DocumentFormats
 import com.google.firebase.analytics.FirebaseAnalytics
 import com.google.firebase.analytics.FirebaseAnalytics.ConsentStatus
@@ -42,6 +43,15 @@ object Usage {
             putString("placement", placement)
             putString("stage", event.name)
             if (code != null) putLong("error_code", code.toLong())
+        })
+    }
+    // Separate events make the stages visible without custom dimensions. Never use
+    // the reserved purchase event or log price, tokens, order IDs or debug messages.
+    internal fun billing(c: Context, step: CheckoutStep, code: Int? = null, detail: Int? = null) {
+        if (!enabled(c)) return
+        log(c, "wr_billing_" + step.name.lowercase(), Bundle().apply {
+            if (code != null) putLong("play_code", code.toLong())
+            if (detail != null) putLong("detail_code", detail.toLong())
         })
     }
     fun exported(c: Context) = log(c, "pdf_export")

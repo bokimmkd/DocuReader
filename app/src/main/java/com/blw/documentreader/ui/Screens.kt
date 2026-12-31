@@ -44,6 +44,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.delay
@@ -901,7 +902,8 @@ private fun SettingsAction(icon: androidx.compose.ui.graphics.vector.ImageVector
 fun SettingsScreen(vm: MainViewModel, removeAds: () -> Unit, restore: () -> Unit,
                    price: String, adFree: Boolean, privacy: () -> Unit,
                    privacyOptions: () -> Unit, feedback: () -> Unit, checkUpdates: () -> Unit, rateApp: () -> Unit,
-                   billingAvailable: Boolean = com.blw.documentreader.BuildConfig.BILLING_ENABLED) {
+                   billingAvailable: Boolean = com.blw.documentreader.BuildConfig.BILLING_ENABLED,
+                   purchaseBusy: Boolean = false, purchasePending: Boolean = false) {
     val context = LocalContext.current
     var retentionInput by rememberSaveable { mutableStateOf<String?>(null) }
     var clearDialog by remember { mutableStateOf(false) }
@@ -911,9 +913,9 @@ fun SettingsScreen(vm: MainViewModel, removeAds: () -> Unit, restore: () -> Unit
     if (usageDialog) WReaderAlertDialog(onDismissRequest = { usageDialog = false },
         title = { WReaderDialogTitle("Usage analytics") },
         text = { Column {
-            Text("Help improve W Reader. Google Analytics for Firebase measures visits, return visits, file types opened, PDF exports, signatures and print requests. Google may process an app instance ID, device information, approximate region and app interactions.")
+            Text("Help improve W Reader. Google Analytics for Firebase measures visits, return visits, file types opened, PDF exports, signatures, print requests, purchase steps and error codes. Google may process an app instance ID, device information, approximate region and app interactions.")
             Spacer(Modifier.height(8.dp))
-            Text("We do not send file names, contents, search text or signatures. No sign-in is required. You can change this anytime. Ad choices are separate.")
+            Text("We do not send file names, contents, search text or signatures. Purchase diagnostics exclude account and payment details. No sign-in is required. You can change this anytime. Ad choices are separate.")
             if (usageError) Text("Could not change analytics. Please retry.", color = MaterialTheme.colorScheme.error)
         } },
         confirmButton = { Button(onClick = {
@@ -970,34 +972,58 @@ fun SettingsScreen(vm: MainViewModel, removeAds: () -> Unit, restore: () -> Unit
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text("Ads & purchase", fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold)
                     if (!adFree) Text(if (!com.blw.documentreader.BuildConfig.MONETIZATION_ENABLED) "Closed test · Ads and purchases are disabled"
-                        else "Banner ads · No interruptions",
+                        else "Remove banner ads for good",
                         fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             if (closedTest) Text("Ad-free purchase available after testing", fontSize = 11.sp,
                 modifier = Modifier.padding(start = 28.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             else {
+                val busy = !adFree && !purchasePending && (priceLoading || purchaseBusy)
+                val enabled = !adFree && !purchasePending && !busy
+                val subtitle = when {
+                    adFree -> "Lifetime active"
+                    purchasePending -> "Waiting for Google Play confirmation. No need to buy again."
+                    purchaseBusy -> "Checking with Google Play…"
+                    priceLoading -> "Checking Play Store price…"
+                    priceAvailable -> "$price · One payment"
+                    else -> "Tap Retry to check Google Play"
+                }
+                val action = when {
+                    adFree -> "Active"
+                    purchasePending -> "Pending"
+                    busy -> "Checking…"
+                    priceAvailable -> "Buy"
+                    else -> "Retry"
+                }
                 val offer: @Composable () -> Unit = {
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text("Ad-free Lifetime", fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Text(if (adFree) "Lifetime active" else if (priceAvailable) "$price · One payment"
-                            else if (priceLoading) "Checking Play Store price…" else "Tap Retry to check Google Play",
-                            fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(subtitle, fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                // The entire row is one accessible action. The visual button has no second click handler.
                 val purchase: @Composable () -> Unit = {
-                    Button(onClick = removeAds, enabled = !adFree && !priceLoading,
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                        modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(if (adFree) Icons.Default.CheckCircle else Icons.Default.Diamond, null,
-                            tint = if (adFree) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFFFD768), modifier = Modifier.size(18.dp))
+                    val foreground = if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(Modifier.heightIn(min = 48.dp)
+                        .background(if (enabled) BrandBlue else MaterialTheme.colorScheme.surfaceVariant,
+                            androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(when {
+                            adFree -> Icons.Default.CheckCircle
+                            purchasePending || busy -> Icons.Default.Schedule
+                            priceAvailable -> Icons.Default.Diamond
+                            else -> Icons.Default.Refresh
+                        }, null, tint = if (enabled && priceAvailable) Color(0xFFFFD768) else foreground,
+                            modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (adFree) "Active" else if (priceAvailable) "Buy" else "Retry", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(action, color = foreground, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 28.dp)) {
+                BoxWithConstraints(Modifier.fillMaxWidth()
+                    .clickable(enabled = enabled, role = Role.Button, onClick = removeAds)
+                    .padding(start = 28.dp)) {
                     if (maxWidth < 230.dp || LocalDensity.current.fontScale > 1.3f) {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { offer(); purchase() }
                     } else Row(verticalAlignment = Alignment.CenterVertically,
